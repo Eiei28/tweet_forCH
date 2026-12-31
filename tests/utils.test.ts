@@ -20,6 +20,35 @@ describe('utils & storage', () => {
     expect(html).toContain('<a href="https://eimemo.com/tweets/" target="_blank" rel="noopener noreferrer">');
   });
 
+  it('Markdownの見出し・装飾・リスト・引用・コード・リンクを変換する', () => {
+    const md = [
+      '# 見出しテスト',
+      '**太字** と *斜体* と ~~取消~~ と `code`',
+      '> 引用メモ',
+      '- 項目1',
+      '- [CreateHub](https://eimemo.com)',
+      '```ts',
+      'const x = 1 < 2;',
+      '```',
+    ].join('\n');
+    const html = formatTweetContentHtml(md);
+    expect(html).toContain('<h3 class="md-h md-h1">見出しテスト</h3>');
+    expect(html).toContain('<strong>太字</strong>');
+    expect(html).toContain('<em>斜体</em>');
+    expect(html).toContain('<del>取消</del>');
+    expect(html).toContain('<code class="md-code">code</code>');
+    expect(html).toContain('<blockquote class="md-quote">');
+    expect(html).toContain('<ul class="md-list">');
+    expect(html).toContain('<a href="https://eimemo.com" target="_blank" rel="noopener noreferrer">CreateHub</a>');
+    expect(html).toContain('<pre class="md-pre"><code class="language-ts">const x = 1 &lt; 2;</code></pre>');
+  });
+
+  it('Markdown内のXSS・javascriptリンクを無害化する', () => {
+    const html = formatTweetContentHtml('<img src=x onerror=alert(1)> [click](javascript:alert(1))');
+    expect(html).not.toContain('<img');
+    expect(html).not.toContain('href="javascript:');
+  });
+
   it('絵文字を含む文字数を正確にカウントする', () => {
     expect(countCharacters('あいう🎉🚀')).toBe(5);
   });

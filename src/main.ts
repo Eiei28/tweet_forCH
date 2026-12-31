@@ -8,6 +8,7 @@ import {
 } from './storage';
 import type {
   AppConfig,
+  MediaFilterType,
   ReplyTreeNode,
   SiteMetaResponse,
   TweetAuthor,
@@ -26,8 +27,13 @@ interface AppState {
   draftsLoaded: boolean;
   page: number;
   totalPages: number;
+  searchOpen: boolean;
+  filterQuery: string;
   filterAuthor: number;
   filterStatus: string;
+  filterMedia: MediaFilterType;
+  filterAfter: string;
+  filterBefore: string;
   loading: boolean;
   error: string;
   notice: string;
@@ -63,8 +69,13 @@ const state: AppState = {
   draftsLoaded: false,
   page: 1,
   totalPages: 1,
+  searchOpen: false,
+  filterQuery: '',
   filterAuthor: 0,
   filterStatus: 'all',
+  filterMedia: 'all',
+  filterAfter: '',
+  filterBefore: '',
   loading: true,
   error: '',
   notice: '',
@@ -149,6 +160,10 @@ async function loadTimeline(page: number, append: boolean): Promise<void> {
     perPage: 20,
     author: state.filterAuthor,
     status: state.filterStatus,
+    search: state.filterQuery,
+    mediaType: state.filterMedia,
+    after: state.filterAfter,
+    before: state.filterBefore,
   });
   state.page = res.page;
   state.totalPages = res.total_pages;
@@ -185,18 +200,23 @@ async function openThread(tweetId: number): Promise<void> {
 }
 
 function openComposer(mode: 'create' | 'edit' | 'reply', target: TweetItem | null = null): void {
+  const resolvedReplyTo =
+    mode === 'reply' && target ? target.reply_tail_id || target.id : 0;
+  const isAppendingTail =
+    mode === 'reply' && target && resolvedReplyTo !== target.id;
+
   state.composerModal = {
     open: true,
     mode,
     targetTweet: target,
-    replyToId: mode === 'reply' && target ? target.id : 0,
+    replyToId: resolvedReplyTo,
     content: mode === 'edit' && target ? target.content : '',
     status: mode === 'edit' && target ? target.status : 'publish',
     media: mode === 'edit' && target ? [...target.media] : [],
     submitting: false,
     uploadingText: '',
     feedback: '',
-    infoHint: '',
+    infoHint: isAppendingTail ? '↩ このスレッドの末尾に続けて返信します。' : '',
   };
   render();
   const ta = rootEl.querySelector<HTMLTextAreaElement>('[data-composer-textarea]');
@@ -258,6 +278,33 @@ function getCurrentUser(): TweetAuthor | null {
   return state.meta.authors.find((a) => a.id === state.meta?.current_user_id) ?? null;
 }
 
+function getActiveFilterTags(): string[] {
+  const tags: string[] = [];
+  if (state.filterQuery.trim()) {
+    tags.push(`キーワード: 「${state.filterQuery.trim()}」`);
+  }
+  if (state.filterAuthor > 0) {
+    const u = state.meta?.authors.find((a) => a.id === state.filterAuthor);
+    if (u) tags.push(`投稿者: ${u.display_name}`);
+  }
+  if (state.meta?.can_edit && (state.filterStatus === 'publish' || state.filterStatus === 'private')) {
+    tags.push(`状態: ${state.filterStatus === 'publish' ? '公開のみ' : '🔒 非公開のみ'}`);
+  }
+  const mediaLabels: Record<string, string> = {
+    any: '📎 メディアあり',
+    image: '🖼 画像',
+    video: '🎬 動画',
+    audio: '🎵 音声',
+  };
+  if (mediaLabels[state.filterMedia]) {
+    tags.push(`メディア: ${mediaLabels[state.filterMedia]}`);
+  }
+  if (state.filterAfter || state.filterBefore) {
+    tags.push(`時期: ${state.filterAfter || '指定なし'} 〜 ${state.filterBefore || '指定なし'}`);
+  }
+  return tags;
+}
+
 /**
  * 画面全体のレンダリング
  */
@@ -265,6 +312,14 @@ function render(): void {
   const canEdit = Boolean(state.meta?.can_edit);
   const currentUser = getCurrentUser();
   const draftCount = state.draftsLoaded ? state.drafts.length : state.meta?.draft_count ?? 0;
+  const activeFilterCount = getActiveFilterTags().length;
+
+  const searchToggleHtml =
+    state.view === 'timeline'
+      ? `<button type="button" class="pill-btn ${state.searchOpen || activeFilterCount > 0 ? 'pill-active' : ''}" data-action="toggle-search" title="検索・絞り込み">
+          🔍 <span class="pill-label">検索</span>${activeFilterCount > 0 ? `<span class="badge-num">${activeFilterCount}</span>` : ''}
+        </button>`
+      : '';
 
   const authButtonHtml = canEdit
     ? `
@@ -297,6 +352,7 @@ function render(): void {
           </div>
         </div>
         <div class="app-header-right">
+          ${searchToggleHtml}
           <button type="button" class="icon-btn" data-action="refresh" title="更新" aria-label="更新">↻</button>
           ${authButtonHtml}
         </div>
@@ -335,46 +391,100 @@ function render(): void {
 function renderTimelineView(): string {
   const authors = state.meta?.authors ?? [];
   const canEdit = Boolean(state.meta?.can_edit);
+  const activeTags = getActiveFilterTags();
 
-  const authorTabs =
-    authors.length > 1
+  const activeBarHtml =
+    activeTags.length > 0
       ? `
-    <div class="filter-row">
-      <button type="button" class="chip ${state.filterAuthor === 0 ? 'is-active' : ''}" data-filter-author="0">すべて</button>
-      ${authors
-        .map(
-          (a) =>
-            `<button type="button" class="chip ${state.filterAuthor === a.id ? 'is-active' : ''}" data-filter-author="${a.id}">${escapeHtml(a.display_name)}</button>`
-        )
-        .join('')}
-    </div>`
+      <div class="active-filter-bar">
+        <div class="active-filter-tags">${activeTags.map((t) => `<span class="active-tag">${escapeHtml(t)}</span>`).join('')}</div>
+        <button type="button" class="clear-filters-btn" data-action="reset-search">✕ クリア</button>
+      </div>`
       : '';
 
-  // 下書きはタイムラインから完全分離（ヘッダーの「📝 下書き」から管理）
-  const statusTabs = canEdit
+  const searchPanelHtml = state.searchOpen
     ? `
-    <div class="filter-row">
-      ${[
-        ['all', 'すべて（公開＋非公開）'],
-        ['publish', '公開のみ'],
-        ['private', '🔒 非公開のみ'],
-      ]
-        .map(
-          ([key, label]) =>
-            `<button type="button" class="chip chip-sub ${state.filterStatus === key ? 'is-active' : ''}" data-filter-status="${key}">${label}</button>`
-        )
-        .join('')}
-    </div>`
+    <form class="search-panel" data-search-form>
+      <div class="search-grid">
+        <label class="search-field search-field-full">
+          <span>キーワード</span>
+          <input type="search" name="q" placeholder="つぶやきの文字で検索…" value="${escapeHtml(state.filterQuery)}" />
+        </label>
+
+        ${
+          authors.length > 1
+            ? `
+        <label class="search-field">
+          <span>投稿者</span>
+          <select name="author">
+            <option value="0" ${state.filterAuthor === 0 ? 'selected' : ''}>すべて</option>
+            ${authors
+              .map(
+                (a) =>
+                  `<option value="${a.id}" ${state.filterAuthor === a.id ? 'selected' : ''}>${escapeHtml(a.display_name)}</option>`
+              )
+              .join('')}
+          </select>
+        </label>`
+            : ''
+        }
+
+        ${
+          canEdit
+            ? `
+        <label class="search-field">
+          <span>公開状態</span>
+          <select name="status">
+            <option value="all" ${state.filterStatus === 'all' ? 'selected' : ''}>すべて（公開＋非公開）</option>
+            <option value="publish" ${state.filterStatus === 'publish' ? 'selected' : ''}>公開のみ</option>
+            <option value="private" ${state.filterStatus === 'private' ? 'selected' : ''}>🔒 非公開のみ</option>
+          </select>
+        </label>`
+            : ''
+        }
+
+        <label class="search-field">
+          <span>メディア種別</span>
+          <select name="media">
+            <option value="all" ${state.filterMedia === 'all' ? 'selected' : ''}>すべて</option>
+            <option value="any" ${state.filterMedia === 'any' ? 'selected' : ''}>📎 メディアあり</option>
+            <option value="image" ${state.filterMedia === 'image' ? 'selected' : ''}>🖼 画像</option>
+            <option value="video" ${state.filterMedia === 'video' ? 'selected' : ''}>🎬 動画</option>
+            <option value="audio" ${state.filterMedia === 'audio' ? 'selected' : ''}>🎵 音声</option>
+          </select>
+        </label>
+
+        <div class="search-field search-field-full">
+          <span>時期（期間指定）</span>
+          <div class="date-range-row">
+            <input type="date" name="after" value="${escapeHtml(state.filterAfter)}" data-date-after aria-label="開始日" />
+            <span>〜</span>
+            <input type="date" name="before" value="${escapeHtml(state.filterBefore)}" data-date-before aria-label="終了日" />
+          </div>
+          <div class="date-presets-row">
+            <button type="button" class="preset-chip" data-date-preset="today">今日</button>
+            <button type="button" class="preset-chip" data-date-preset="7d">7日以内</button>
+            <button type="button" class="preset-chip" data-date-preset="month">今月</button>
+            <button type="button" class="preset-chip" data-date-preset="clear">指定なし</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="search-panel-actions">
+        <button type="button" class="btn-secondary" data-action="reset-search">リセット</button>
+        <button type="submit" class="btn-primary">🔍 この条件で検索</button>
+      </div>
+    </form>`
     : '';
 
   if (state.loading && state.tweets.length === 0) {
-    return `${authorTabs}${statusTabs}<div class="empty-state">読み込み中…</div>`;
+    return `${searchPanelHtml}${activeBarHtml}<div class="empty-state">読み込み中…</div>`;
   }
 
   const listHtml =
     state.tweets.length > 0
       ? state.tweets.map((t) => renderTimelineThread(t)).join('')
-      : '<div class="empty-state">つぶやきはまだありません。</div>';
+      : `<div class="empty-state">${activeTags.length > 0 ? '条件に一致するつぶやきは見つかりませんでした。' : 'つぶやきはまだありません。'}</div>`;
 
   const loadMoreHtml =
     state.page < state.totalPages
@@ -382,36 +492,38 @@ function renderTimelineView(): string {
       : '';
 
   return `
-    <div class="filters-wrap">${authorTabs}${statusTabs}</div>
+    ${searchPanelHtml}
+    ${activeBarHtml}
     <div class="tweet-list">${listHtml}</div>
     ${loadMoreHtml}
   `;
 }
 
 /**
- * タイムラインの親ツイート＋ぶら下がり子ツイート（最大2件）を描画する
+ * タイムラインの親ツイート＋先頭返信＋間の件数＋最下部返信を描画する
  */
 function renderTimelineThread(tweet: TweetItem): string {
-  const children = tweet.thread_children ?? [];
-  const remaining = tweet.thread_remaining ?? 0;
+  const first = tweet.thread_first ?? tweet.thread_children?.[0] ?? null;
+  const last =
+    tweet.thread_last !== undefined
+      ? tweet.thread_last
+      : tweet.thread_children && tweet.thread_children.length >= 2
+        ? tweet.thread_children[tweet.thread_children.length - 1]
+        : null;
+  const middleCount = tweet.thread_middle_count ?? tweet.thread_remaining ?? 0;
 
-  if (children.length === 0) {
+  if (!first) {
     return renderTweetCard(tweet, { clickable: true, showReplyBanner: true });
   }
 
-  const childrenHtml = children
-    .map(
-      (child, idx) => `
-      <div class="tl-thread-child ${idx === children.length - 1 && remaining === 0 ? 'is-last' : ''}">
-        ${renderTweetCard(child, { clickable: true, showReplyBanner: false, isThreadChild: true })}
-      </div>`
-    )
-    .join('');
-
-  const moreHtml =
-    remaining > 0
-      ? `<button type="button" class="tl-thread-more" data-open-thread="${tweet.id}">💬 さらに ${remaining} 件の返信を表示 →</button>`
+  const middleHtml =
+    middleCount > 0
+      ? `<div class="tl-thread-middle-gap"><button type="button" class="tl-thread-more" data-open-thread="${tweet.id}">⋯ 他 ${middleCount} 件の返信を表示 →</button></div>`
       : '';
+
+  const lastHtml = last
+    ? `<div class="tl-thread-child is-last">${renderTweetCard(last, { clickable: true, showReplyBanner: false, isThreadChild: true })}</div>`
+    : '';
 
   return `
     <div class="tl-thread-group">
@@ -419,8 +531,11 @@ function renderTimelineThread(tweet: TweetItem): string {
         ${renderTweetCard(tweet, { clickable: true, showReplyBanner: false, hasChildren: true })}
       </div>
       <div class="tl-thread-children">
-        ${childrenHtml}
-        ${moreHtml}
+        <div class="tl-thread-child ${!last ? 'is-last' : ''}">
+          ${renderTweetCard(first, { clickable: true, showReplyBanner: false, isThreadChild: true })}
+        </div>
+        ${middleHtml}
+        ${lastHtml}
       </div>
     </div>
   `;
@@ -495,8 +610,10 @@ interface CardRenderOptions {
 }
 
 function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
-  const canEdit = Boolean(state.meta?.can_edit);
-  const canReply = canEdit && tweet.can_reply !== false;
+  const canEditAny = Boolean(state.meta?.can_edit);
+  const canEditOwn =
+    canEditAny && (tweet.can_edit !== undefined ? tweet.can_edit : tweet.author.id === state.meta?.current_user_id);
+  const canReply = canEditAny;
   const statusBadge =
     tweet.status !== 'publish'
       ? `<span class="status-badge status-${tweet.status}">${getStatusLabel(tweet.status)}</span>`
@@ -551,11 +668,11 @@ function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
         </div>
         <div class="footer-actions">
           ${
-            canEdit
+            canEditAny
               ? `
             ${canReply ? `<button type="button" class="mini-btn" data-action="open-reply" data-tweet-id="${tweet.id}">💬 返信</button>` : ''}
             <button type="button" class="mini-btn" data-action="copy-code" data-code="${escapeHtml(tweet.shortcode)}">引用</button>
-            <button type="button" class="mini-btn" data-action="open-edit" data-tweet-id="${tweet.id}">編集</button>
+            ${canEditOwn ? `<button type="button" class="mini-btn" data-action="open-edit" data-tweet-id="${tweet.id}">編集</button>` : ''}
           `
               : ''
           }
@@ -653,7 +770,7 @@ function renderComposerModal(): string {
         }
 
         <div class="composer-body">
-          <textarea class="composer-textarea" rows="5" placeholder="いま考えてること…（文字数制限なし）" data-composer-textarea>${escapeHtml(m.content)}</textarea>
+          <textarea class="composer-textarea" rows="5" placeholder="いま考えてること…（Markdown対応・文字数制限なし）" data-composer-textarea>${escapeHtml(m.content)}</textarea>
           ${previewHtml}
           ${m.infoHint ? `<div class="feedback-line is-info" data-composer-hint>${escapeHtml(m.infoHint)}</div>` : ''}
           ${m.uploadingText ? `<div class="feedback-line">${escapeHtml(m.uploadingText)}</div>` : ''}
@@ -829,6 +946,12 @@ function findTweetById(id: number): TweetItem | null {
     if (t.id === id) {
       return t;
     }
+    if (t.thread_first?.id === id) {
+      return t.thread_first;
+    }
+    if (t.thread_last?.id === id) {
+      return t.thread_last;
+    }
     const child = t.thread_children?.find((c) => c.id === id);
     if (child) {
       return child;
@@ -874,6 +997,24 @@ function bindEvents(): void {
         } else {
           await refreshAll();
         }
+      } else if (action === 'toggle-search') {
+        state.searchOpen = !state.searchOpen;
+        render();
+      } else if (action === 'reset-search') {
+        state.filterQuery = '';
+        state.filterAuthor = 0;
+        state.filterStatus = 'all';
+        state.filterMedia = 'all';
+        state.filterAfter = '';
+        state.filterBefore = '';
+        state.searchOpen = false;
+        state.loading = true;
+        render();
+        await loadTimeline(1, false).catch((e) => {
+          state.error = e instanceof Error ? e.message : '取得エラー';
+        });
+        state.loading = false;
+        render();
       } else if (action === 'back') {
         state.view = 'timeline';
         state.activeThread = null;
@@ -990,32 +1131,55 @@ function bindEvents(): void {
     });
   });
 
-  // フィルタ切替
-  rootEl.querySelectorAll<HTMLElement>('[data-filter-author]').forEach((el) => {
-    el.addEventListener('click', async () => {
-      state.filterAuthor = Number(el.dataset.filterAuthor || 0);
-      state.loading = true;
-      render();
-      await loadTimeline(1, false).catch((e) => {
-        state.error = e instanceof Error ? e.message : '取得エラー';
-      });
-      state.loading = false;
-      render();
-    });
-  });
+  // 検索フォーム送信 ＆ 期間プリセット
+  const searchForm = rootEl.querySelector<HTMLFormElement>('[data-search-form]');
+  if (searchForm) {
+    const afterInput = searchForm.querySelector<HTMLInputElement>('[data-date-after]');
+    const beforeInput = searchForm.querySelector<HTMLInputElement>('[data-date-before]');
+    const fmtDate = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  rootEl.querySelectorAll<HTMLElement>('[data-filter-status]').forEach((el) => {
-    el.addEventListener('click', async () => {
-      state.filterStatus = el.dataset.filterStatus || 'all';
+    searchForm.querySelectorAll<HTMLElement>('[data-date-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!afterInput || !beforeInput) return;
+        const kind = btn.dataset.datePreset;
+        const now = new Date();
+        if (kind === 'today') {
+          const t = fmtDate(now);
+          afterInput.value = t;
+          beforeInput.value = t;
+        } else if (kind === '7d') {
+          afterInput.value = fmtDate(new Date(now.getTime() - 6 * 86400000));
+          beforeInput.value = fmtDate(now);
+        } else if (kind === 'month') {
+          afterInput.value = fmtDate(new Date(now.getFullYear(), now.getMonth(), 1));
+          beforeInput.value = fmtDate(now);
+        } else {
+          afterInput.value = '';
+          beforeInput.value = '';
+        }
+      });
+    });
+
+    searchForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(searchForm);
+      state.filterQuery = String(fd.get('q') || '').trim();
+      state.filterAuthor = Number(fd.get('author') || 0);
+      state.filterStatus = String(fd.get('status') || 'all');
+      state.filterMedia = (String(fd.get('media') || 'all') as MediaFilterType) || 'all';
+      state.filterAfter = String(fd.get('after') || '');
+      state.filterBefore = String(fd.get('before') || '');
+      state.searchOpen = false;
       state.loading = true;
       render();
       await loadTimeline(1, false).catch((e) => {
-        state.error = e instanceof Error ? e.message : '取得エラー';
+        state.error = e instanceof Error ? e.message : '検索エラー';
       });
       state.loading = false;
       render();
     });
-  });
+  }
 
   // カード全体タップでスレッド遷移
   rootEl.querySelectorAll<HTMLElement>('[data-card-thread]').forEach((card) => {

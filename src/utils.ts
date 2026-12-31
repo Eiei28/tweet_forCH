@@ -13,18 +13,171 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * つぶやき本文の改行・URLを安全にHTML化する
+ * インライン Markdown（コード・リンク・自動URL・太字・斜体・取り消し線）を安全にHTML化する
+ */
+function formatMarkdownInline(raw: string): string {
+  let text = escapeHtml(raw);
+  const tokens: Array<{ key: string; html: string }> = [];
+
+  const stash = (html: string): string => {
+    const key = `%%EH_TOK_${tokens.length}%%`;
+    tokens.push({ key, html });
+    return key;
+  };
+
+  // 1. インラインコード `...`
+  text = text.replace(/`([^`\n]+)`/g, (_m, code: string) =>
+    stash(`<code class="md-code">${code}</code>`)
+  );
+
+  // 2. Markdown リンク [label](https://...) ※http/https のみ許可して javascript: XSS を遮断
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) =>
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+  );
+
+  // 3. 生URLの自動リンク化
+  text = text.replace(/(https?:\/\/[^\s<>"'）)」、。]+)/g, (_m, url: string) =>
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
+  );
+
+  // 4. 装飾（太字斜体 / 太字 / 斜体 / 取り消し線）
+  text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  text = text.replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
+  text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
+
+  for (const tok of tokens) {
+    text = text.split(tok.key).join(tok.html);
+  }
+  return text;
+}
+
+/**
+ * つぶやき本文を安全な Markdown 対応 HTML へ変換する
  */
 export function formatTweetContentHtml(raw: string): string {
-  const escaped = escapeHtml(raw.trim());
-  if (!escaped) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
     return '';
   }
-  const linked = escaped.replace(
-    /(https?:\/\/[^\s<>"']+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
-  return linked.replace(/\r?\n/g, '<br />');
+
+  let normalized = trimmed.replace(/\r\n?/g, '\n');
+
+  // 1. フェンスコードブロック ```lang ... ``` を退避
+  const codeBlocks: string[] = [];
+  normalized = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang: string, body: string) => {
+    const idx = codeBlocks.length;
+    const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : '';
+    const cleaned = body.replace(/\n+$/, '');
+    codeBlocks.push(`<pre class="md-pre"><code${langAttr}>${escapeHtml(cleaned)}</code></pre>`);
+    return `\n%%EH_CODE_BLOCK_${idx}%%\n`;
+  });
+
+  const lines = normalized.split('\n');
+  const blocks: string[] = [];
+  let paraBuf: string[] = [];
+  let quoteBuf: string[] = [];
+  let listType: '' | 'ul' | 'ol' = '';
+  let listBuf: string[] = [];
+
+  const flushPara = () => {
+    if (paraBuf.length === 0) return;
+    blocks.push(`<p>${paraBuf.map(formatMarkdownInline).join('<br />')}</p>`);
+    paraBuf = [];
+  };
+  const flushQuote = () => {
+    if (quoteBuf.length === 0) return;
+    blocks.push(`<blockquote class="md-quote"><p>${quoteBuf.map(formatMarkdownInline).join('<br />')}</p></blockquote>`);
+    quoteBuf = [];
+  };
+  const flushList = () => {
+    if (!listType || listBuf.length === 0) return;
+    const tag = listType;
+    blocks.push(`<${tag} class="md-list">${listBuf.map((i) => `<li>${formatMarkdownInline(i)}</li>`).join('')}</${tag}>`);
+    listType = '';
+    listBuf = [];
+  };
+
+  for (const line of lines) {
+    const t = line.trim();
+
+    const codeMatch = t.match(/^%%EH_CODE_BLOCK_(\d+)%%$/);
+    if (codeMatch) {
+      flushPara();
+      flushQuote();
+      flushList();
+      blocks.push(codeBlocks[Number(codeMatch[1])] ?? '');
+      continue;
+    }
+
+    if (t === '') {
+      flushPara();
+      flushQuote();
+      flushList();
+      continue;
+    }
+
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(t)) {
+      flushPara();
+      flushQuote();
+      flushList();
+      blocks.push('<hr class="md-hr" />');
+      continue;
+    }
+
+    const headMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headMatch) {
+      flushPara();
+      flushQuote();
+      flushList();
+      const level = headMatch[1].length;
+      const tag = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5';
+      blocks.push(`<${tag} class="md-h md-h${level}">${formatMarkdownInline(headMatch[2].trim())}</${tag}>`);
+      continue;
+    }
+
+    const quoteMatch = line.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      flushPara();
+      flushList();
+      quoteBuf.push(quoteMatch[1]);
+      continue;
+    }
+
+    const ulMatch = line.match(/^\s*[-*+]\s+(.+)$/);
+    if (ulMatch) {
+      flushPara();
+      flushQuote();
+      if (listType !== 'ul') {
+        flushList();
+        listType = 'ul';
+      }
+      listBuf.push(ulMatch[1]);
+      continue;
+    }
+
+    const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+    if (olMatch) {
+      flushPara();
+      flushQuote();
+      if (listType !== 'ol') {
+        flushList();
+        listType = 'ol';
+      }
+      listBuf.push(olMatch[1]);
+      continue;
+    }
+
+    flushQuote();
+    flushList();
+    paraBuf.push(line);
+  }
+
+  flushPara();
+  flushQuote();
+  flushList();
+
+  return blocks.join('\n');
 }
 
 /**

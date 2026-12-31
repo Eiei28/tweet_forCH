@@ -63,12 +63,16 @@ export class TweetApiClient {
     return this.requestJson<SiteMetaResponse>('/wp-json/eh-tweet/v1/meta');
   }
 
-  /** つぶやきタイムライン一覧の取得（ぶら下がり子スレッド付き、下書き除外） */
+  /** つぶやきタイムライン一覧・検索の取得 */
   public async getTweets(params: {
     page?: number;
     perPage?: number;
     author?: number;
     status?: string;
+    search?: string;
+    mediaType?: string;
+    after?: string;
+    before?: string;
   }): Promise<TweetsListResponse> {
     const qs = new URLSearchParams();
     qs.set('page', String(params.page ?? 1));
@@ -79,6 +83,18 @@ export class TweetApiClient {
     }
     if (params.status && params.status !== 'all') {
       qs.set('status', params.status);
+    }
+    if (params.search && params.search.trim()) {
+      qs.set('search', params.search.trim());
+    }
+    if (params.mediaType && params.mediaType !== 'all') {
+      qs.set('media_type', params.mediaType);
+    }
+    if (params.after) {
+      qs.set('after', params.after);
+    }
+    if (params.before) {
+      qs.set('before', params.before);
     }
     return this.requestJson<TweetsListResponse>(`/wp-json/eh-tweet/v1/tweets?${qs.toString()}`);
   }

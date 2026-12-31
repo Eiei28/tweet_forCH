@@ -1,8 +1,9 @@
 /**
- * CreateHub つぶやきアプリの共通データ型定義（v1.2.0）
+ * CreateHub つぶやきアプリの共通データ型定義（v1.3.0）
  */
 
 export type TweetStatus = 'publish' | 'private' | 'draft';
+export type MediaFilterType = 'all' | 'any' | 'image' | 'video' | 'audio';
 
 export interface TweetAuthor {
   id: number;
@@ -43,11 +44,23 @@ export interface TweetItem {
   reply_to: number;
   reply_parent: TweetParentSummary | null;
   reply_count: number;
-  /** このつぶやきに返信を追加できるか（1ツイート1返信制限） */
+  /** このツイートへ返信した際に自動で繋がるスレッド末尾ID */
+  reply_tail_id?: number;
+  /** 返信可能か */
   can_reply?: boolean;
+  /** ログイン中ユーザー本人のツイートで編集可能か */
+  can_edit?: boolean;
   author: TweetAuthor;
   media: TweetMediaItem[];
-  /** タイムライン表示時にぶら下がる子返信（最大2件） */
+  /** TL表示用：親の1つ下の返信 */
+  thread_first?: TweetItem | null;
+  /** TL表示用：先頭返信と最下部返信の間にある件数 */
+  thread_middle_count?: number;
+  /** TL表示用：最も下の返信（返信が2件以上ある場合） */
+  thread_last?: TweetItem | null;
+  /** スレッド末尾ID */
+  thread_tail_id?: number;
+  /** 互換用子配列 */
   thread_children?: TweetItem[];
   /** タイムラインで省略された残りの返信数 */
   thread_remaining?: number;

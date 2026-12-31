@@ -131,6 +131,12 @@ body {
   border-color: var(--accent);
 }
 
+.pill-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
 .mini-avatar {
   width: 22px;
   height: 22px;
@@ -199,42 +205,128 @@ body {
   color: var(--danger);
 }
 
-/* フィルタ */
-.filters-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* 折りたたみ式検索パネル＆アクティブフィルタバー */
+.search-panel {
   margin-bottom: 12px;
-}
-
-.filter-row {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-
-.chip {
-  flex-shrink: 0;
-  padding: 5px 13px;
-  border-radius: 999px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface);
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.search-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
   color: var(--text-muted);
-  font-size: 0.82rem;
+}
+
+.search-field-full {
+  grid-column: 1 / -1;
+}
+
+.search-field input,
+.search-field select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+
+.date-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-range-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.date-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.preset-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  font-size: 0.74rem;
   cursor: pointer;
 }
 
-.chip-sub {
-  padding: 3px 10px;
-  font-size: 0.75rem;
+.search-panel-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
 }
 
-.chip.is-active {
+.active-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
   background: var(--accent-soft);
-  border-color: var(--accent);
+  font-size: 0.78rem;
+}
+
+.active-filter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.active-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+}
+
+.clear-filters-btn {
+  border: none;
+  background: transparent;
   color: var(--accent-dark);
+  font-size: 0.78rem;
   font-weight: 700;
+  cursor: pointer;
+}
+
+.tl-thread-middle-gap {
+  position: relative;
+  padding: 2px 0;
+}
+
+.tl-thread-middle-gap::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 50%;
+  width: 12px;
+  border-top: 2px dotted var(--thread-line);
 }
 
 /* タイムライン ＆ ぶら下がりスレッド */
@@ -492,6 +584,82 @@ body {
 
 .tweet-body a {
   color: var(--accent-dark);
+}
+
+.tweet-body p {
+  margin: 0 0 0.6em;
+}
+
+.tweet-body p:last-child {
+  margin-bottom: 0;
+}
+
+.tweet-body .md-h {
+  margin: 0.55em 0 0.3em;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.tweet-body .md-h:first-child {
+  margin-top: 0;
+}
+
+.tweet-body .md-h1 {
+  font-size: 1.12rem;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tweet-body .md-h2 {
+  font-size: 1.03rem;
+}
+
+.tweet-body .md-h3 {
+  font-size: 0.96rem;
+}
+
+.tweet-body .md-quote {
+  margin: 0.5em 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-elevated);
+  border-radius: 0 6px 6px 0;
+  color: var(--text-muted);
+}
+
+.tweet-body .md-list {
+  margin: 0.4em 0 0.6em;
+  padding-left: 1.35em;
+}
+
+.tweet-body .md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+}
+
+.tweet-body .md-pre {
+  margin: 0.55em 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.tweet-body .md-pre code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tweet-body .md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0.7em 0;
 }
 
 /* メディア */
