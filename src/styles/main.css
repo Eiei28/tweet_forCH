@@ -733,11 +733,58 @@ body {
   margin-top: 10px;
 }
 
-.composer-status-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.25fr;
+.composer-submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   margin-top: 12px;
+}
+
+.status-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  gap: 2px;
+}
+
+.status-toggle-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.status-toggle-btn.is-active[data-status-option="publish"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.status-toggle-btn.is-active[data-status-option="private"] {
+  background: var(--amber-soft);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: var(--amber);
+}
+
+.status-toggle-btn.is-active[data-status-option="draft"] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.btn-tweet-submit {
+  padding: 9px 20px;
+  margin-left: auto;
 }
 
 .upload-pill {
@@ -962,6 +1009,10 @@ body {
 
 .feedback-line.is-error {
   color: var(--danger);
+}
+
+.feedback-line.is-info {
+  color: var(--accent-dark);
 }
 
 .empty-state {

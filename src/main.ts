@@ -39,10 +39,12 @@ interface AppState {
     targetTweet: TweetItem | null;
     replyToId: number;
     content: string;
+    status: TweetStatus;
     media: TweetMediaItem[];
     submitting: boolean;
     uploadingText: string;
     feedback: string;
+    infoHint: string;
   };
   draftsOpen: boolean;
   settingsOpen: boolean;
@@ -74,10 +76,12 @@ const state: AppState = {
     targetTweet: null,
     replyToId: 0,
     content: '',
+    status: 'publish',
     media: [],
     submitting: false,
     uploadingText: '',
     feedback: '',
+    infoHint: '',
   },
   draftsOpen: false,
   settingsOpen: false,
@@ -187,15 +191,63 @@ function openComposer(mode: 'create' | 'edit' | 'reply', target: TweetItem | nul
     targetTweet: target,
     replyToId: mode === 'reply' && target ? target.id : 0,
     content: mode === 'edit' && target ? target.content : '',
+    status: mode === 'edit' && target ? target.status : 'publish',
     media: mode === 'edit' && target ? [...target.media] : [],
     submitting: false,
     uploadingText: '',
     feedback: '',
+    infoHint: '',
   };
   render();
   const ta = rootEl.querySelector<HTMLTextAreaElement>('[data-composer-textarea]');
   if (ta) {
     ta.focus();
+  }
+}
+
+/**
+ * 下書きを新規ツイート入力欄へ読み込み、元の下書きを削除する
+ */
+async function loadDraftIntoNewComposer(draft: TweetItem): Promise<void> {
+  state.draftsOpen = false;
+  state.composerModal = {
+    open: true,
+    mode: draft.reply_to > 0 ? 'reply' : 'create',
+    targetTweet: null,
+    replyToId: draft.reply_to > 0 ? draft.reply_to : 0,
+    content: draft.content,
+    status: 'publish',
+    media: [...draft.media],
+    submitting: false,
+    uploadingText: '',
+    feedback: '',
+    infoHint: '下書きを読み込みました（元の下書きは削除されます）。',
+  };
+  render();
+  const ta = rootEl.querySelector<HTMLTextAreaElement>('[data-composer-textarea]');
+  if (ta) {
+    ta.focus();
+  }
+
+  try {
+    await api.deleteTweet(draft.id);
+    await loadDrafts();
+    state.composerModal.infoHint = '下書きを読み込みました（元の下書きは削除されました）。';
+    const hintEl = rootEl.querySelector<HTMLElement>('[data-composer-hint]');
+    if (hintEl) {
+      hintEl.textContent = state.composerModal.infoHint;
+    }
+    const badgeEl = rootEl.querySelector<HTMLElement>('.pill-drafts .badge-num');
+    if (badgeEl) {
+      if (state.drafts.length > 0) {
+        badgeEl.textContent = String(state.drafts.length);
+      } else {
+        badgeEl.remove();
+      }
+    }
+  } catch {
+    state.composerModal.feedback = '下書きは読み込みましたが、元の下書きの削除に失敗しました。';
+    render();
   }
 }
 
@@ -564,14 +616,12 @@ function renderMediaHtml(media: TweetMediaItem[]): string {
 }
 
 /**
- * 3ボタン式コンポーザーモーダル（投稿者選択なし＝ログイン中ユーザーで投稿）
+ * 3ステータス排他トグル（公開[デフォルト] / 非公開 / 下書き）＋「ツイート」ボタン式コンポーザー
  */
 function renderComposerModal(): string {
   const m = state.composerModal;
-  const isDraftEdit = m.mode === 'edit' && m.targetTweet?.status === 'draft';
-  const title = isDraftEdit
-    ? '下書きを編集'
-    : m.mode === 'edit'
+  const title =
+    m.mode === 'edit'
       ? 'つぶやきを編集'
       : m.mode === 'reply'
         ? 'スレッドに返信'
@@ -594,9 +644,7 @@ function renderComposerModal(): string {
           .join('')}</div>`
       : '';
 
-  const draftBtnLabel = isDraftEdit ? '下書き更新' : '下書き保存';
-  const privateBtnLabel = '🔒 非公開';
-  const publishBtnLabel = m.mode === 'reply' ? '公開で返信' : '公開する';
+  const submitLabel = m.mode === 'edit' ? '保存する' : m.mode === 'reply' ? '返信する' : 'ツイート';
 
   return `
     <div class="modal-backdrop" data-close-modal="composer">
@@ -615,6 +663,7 @@ function renderComposerModal(): string {
         <div class="composer-body">
           <textarea class="composer-textarea" rows="5" placeholder="いま考えてること…（文字数制限なし）" data-composer-textarea>${escapeHtml(m.content)}</textarea>
           ${previewHtml}
+          ${m.infoHint ? `<div class="feedback-line is-info" data-composer-hint>${escapeHtml(m.infoHint)}</div>` : ''}
           ${m.uploadingText ? `<div class="feedback-line">${escapeHtml(m.uploadingText)}</div>` : ''}
           ${m.feedback ? `<div class="feedback-line is-error">${escapeHtml(m.feedback)}</div>` : ''}
         </div>
@@ -632,15 +681,14 @@ function renderComposerModal(): string {
           }
         </div>
 
-        <div class="composer-status-actions">
-          <button type="button" class="btn-draft" data-submit-status="draft" ${m.submitting ? 'disabled' : ''}>
-            📝 ${draftBtnLabel}
-          </button>
-          <button type="button" class="btn-private" data-submit-status="private" ${m.submitting ? 'disabled' : ''}>
-            ${privateBtnLabel}
-          </button>
-          <button type="button" class="btn-primary" data-submit-status="publish" ${m.submitting ? 'disabled' : ''}>
-            ${m.submitting ? '送信中…' : publishBtnLabel}
+        <div class="composer-submit-row">
+          <div class="status-toggle-group" role="group" aria-label="公開ステータス">
+            <button type="button" class="status-toggle-btn ${m.status === 'publish' ? 'is-active' : ''}" data-status-option="publish" aria-pressed="${m.status === 'publish'}">公開</button>
+            <button type="button" class="status-toggle-btn ${m.status === 'private' ? 'is-active' : ''}" data-status-option="private" aria-pressed="${m.status === 'private'}">🔒 非公開</button>
+            <button type="button" class="status-toggle-btn ${m.status === 'draft' ? 'is-active' : ''}" data-status-option="draft" aria-pressed="${m.status === 'draft'}">📝 下書き</button>
+          </div>
+          <button type="button" class="btn-primary btn-tweet-submit" data-action="submit-composer" ${m.submitting ? 'disabled' : ''}>
+            ${m.submitting ? '送信中…' : submitLabel}
           </button>
         </div>
       </div>
@@ -649,7 +697,7 @@ function renderComposerModal(): string {
 }
 
 /**
- * 下書き専用モーダル（TLとは完全分離）
+ * 下書き専用モーダル（読み込むと新規入力欄へ反映し、元の下書きを削除）
  */
 function renderDraftsModal(): string {
   const listHtml =
@@ -667,7 +715,7 @@ function renderDraftsModal(): string {
               </div>
             </div>
             <div class="draft-row-actions">
-              <button type="button" class="mini-btn" data-edit-draft="${d.id}">開く</button>
+              <button type="button" class="mini-btn" data-edit-draft="${d.id}">読み込む</button>
               <button type="button" class="mini-btn mini-btn-danger" data-delete-draft="${d.id}">削除</button>
             </div>
           </div>`
@@ -682,7 +730,7 @@ function renderDraftsModal(): string {
           <strong>📝 下書き一覧（${state.drafts.length}件）</strong>
           <button type="button" class="icon-btn" data-action="close-drafts">✕</button>
         </div>
-        <p class="settings-hint">下書きはタイムラインには表示されません。タップすると編集画面で開き、「公開する」「🔒 非公開」で投稿できます。</p>
+        <p class="settings-hint">下書きはタイムラインには表示されません。タップすると新規入力欄へ読み込み、元の下書きは削除されます。</p>
         <div class="draft-list">${listHtml}</div>
       </div>
     </div>
@@ -891,6 +939,8 @@ function bindEvents(): void {
         await loadTimeline(state.page + 1, true).catch(() => {});
         state.loading = false;
         render();
+      } else if (action === 'submit-composer') {
+        await submitComposer(state.composerModal.status);
       } else if (action === 'delete-tweet') {
         await handleDeleteTweet();
       } else if (action === 'close-lightbox') {
@@ -900,23 +950,28 @@ function bindEvents(): void {
     });
   });
 
-  // 3ボタン送信（下書き / 非公開 / 公開）
-  rootEl.querySelectorAll<HTMLElement>('[data-submit-status]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const status = (btn.dataset.submitStatus || 'publish') as TweetStatus;
-      await submitComposer(status);
+  // 3ステータス排他トグル切替（公開 / 非公開 / 下書き）
+  const statusToggleBtns = Array.from(rootEl.querySelectorAll<HTMLElement>('[data-status-option]'));
+  statusToggleBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextStatus = (btn.dataset.statusOption || 'publish') as TweetStatus;
+      state.composerModal.status = nextStatus;
+      statusToggleBtns.forEach((b) => {
+        const active = b.dataset.statusOption === nextStatus;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
     });
   });
 
-  // 下書きを開く・削除
+  // 下書きを新規入力欄へ読み込む（元の下書きを削除）
   rootEl.querySelectorAll<HTMLElement>('[data-edit-draft]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
+    el.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const id = Number(el.dataset.editDraft || 0);
       const draft = state.drafts.find((d) => d.id === id);
       if (draft) {
-        state.draftsOpen = false;
-        openComposer('edit', draft);
+        await loadDraftIntoNewComposer(draft);
       }
     });
   });
