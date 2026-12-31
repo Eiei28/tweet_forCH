@@ -43,6 +43,8 @@ export interface TweetItem {
   reply_to: number;
   reply_parent: TweetParentSummary | null;
   reply_count: number;
+  /** このつぶやきに返信を追加できるか（1ツイート1返信制限） */
+  can_reply?: boolean;
   author: TweetAuthor;
   media: TweetMediaItem[];
   /** タイムライン表示時にぶら下がる子返信（最大2件） */
@@ -73,6 +75,8 @@ export interface DraftsListResponse {
 export interface TweetThreadResponse {
   tweet: TweetItem;
   ancestors: TweetItem[];
+  thread_replies?: TweetItem[];
+  reply_target_id?: number;
   reply_tree: ReplyTreeNode[];
 }
 

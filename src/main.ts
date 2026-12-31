@@ -426,13 +426,26 @@ function renderTimelineThread(tweet: TweetItem): string {
   `;
 }
 
+function flattenReplyTree(nodes: ReplyTreeNode[]): TweetItem[] {
+  const out: TweetItem[] = [];
+  for (const n of nodes) {
+    out.push(n.tweet);
+    if (n.children.length > 0) {
+      out.push(...flattenReplyTree(n.children));
+    }
+  }
+  return out;
+}
+
 function renderThreadView(): string {
   if (state.loading || !state.activeThread) {
     return '<div class="empty-state">スレッドを読み込み中…</div>';
   }
-  const { ancestors, tweet, reply_tree } = state.activeThread;
+  const { ancestors, tweet, reply_tree, thread_replies, reply_target_id } = state.activeThread;
   const canEdit = Boolean(state.meta?.can_edit);
-  const totalReplies = countTreeNodes(reply_tree);
+  const linearReplies = thread_replies ?? flattenReplyTree(reply_tree ?? []);
+  const hasAfter = linearReplies.length > 0;
+  const tailTargetId = reply_target_id || (hasAfter ? linearReplies[linearReplies.length - 1].id : tweet.id);
 
   const backButtonHtml = `
     <div class="thread-back-bar">
@@ -440,60 +453,38 @@ function renderThreadView(): string {
     </div>
   `;
 
-  const ancestorsHtml =
-    ancestors.length > 0
-      ? `<div class="thread-ancestors">${ancestors
-          .map((a) => `<div class="thread-node">${renderTweetCard(a, { clickable: true, showReplyBanner: false })}</div>`)
-          .join('')}</div>`
-      : '';
+  const ancestorsHtml = ancestors
+    .map((a) => `<div class="thread-node">${renderTweetCard(a, { clickable: true, showReplyBanner: false })}</div>`)
+    .join('');
+
+  const mainCardHtml = `<div class="${hasAfter ? 'thread-node' : ''}">${renderTweetCard(tweet, {
+    clickable: false,
+    showReplyBanner: ancestors.length === 0,
+  })}</div>`;
+
+  const repliesHtml = linearReplies
+    .map(
+      (r, idx) =>
+        `<div class="${idx < linearReplies.length - 1 ? 'thread-node' : ''}">${renderTweetCard(r, {
+          clickable: true,
+          showReplyBanner: false,
+        })}</div>`
+    )
+    .join('');
 
   const replyBtnHtml = canEdit
-    ? `<div class="thread-reply-cta"><button type="button" class="btn-primary" data-action="open-reply" data-tweet-id="${tweet.id}">💬 このつぶやきに返信する</button></div>`
+    ? `<div class="thread-reply-cta"><button type="button" class="btn-primary" data-action="open-reply" data-tweet-id="${tailTargetId}">💬 ${hasAfter ? 'このスレッドに続けて返信する' : 'このつぶやきに返信する'}</button></div>`
     : '';
-
-  const repliesHtml =
-    reply_tree.length > 0
-      ? `<h2 class="section-title">返信スレッド（${totalReplies}件）</h2><div class="reply-tree-root">${renderReplyTree(reply_tree, 0)}</div>`
-      : '';
 
   return `
     ${backButtonHtml}
-    ${ancestorsHtml}
-    ${renderTweetCard(tweet, { clickable: false, showReplyBanner: ancestors.length === 0 })}
-    ${replyBtnHtml}
-    ${repliesHtml}
-  `;
-}
-
-/**
- * 詳細画面の返信ツリーを再帰的にぶら下げ描画する
- */
-function renderReplyTree(nodes: ReplyTreeNode[], depth: number): string {
-  if (!nodes || nodes.length === 0) {
-    return '';
-  }
-  const cappedDepth = Math.min(depth, 3);
-  return `
-    <div class="reply-tree-branch depth-${cappedDepth}">
-      ${nodes
-        .map(
-          (node) => `
-          <div class="reply-tree-item ${node.children.length > 0 ? 'has-children' : ''}">
-            ${renderTweetCard(node.tweet, { clickable: true, showReplyBanner: false, isThreadChild: depth > 0 })}
-            ${node.children.length > 0 ? renderReplyTree(node.children, depth + 1) : ''}
-          </div>`
-        )
-        .join('')}
+    <div class="linear-thread-chain">
+      ${ancestorsHtml}
+      ${mainCardHtml}
+      ${repliesHtml}
     </div>
+    ${replyBtnHtml}
   `;
-}
-
-function countTreeNodes(nodes: ReplyTreeNode[]): number {
-  let total = 0;
-  for (const n of nodes) {
-    total += 1 + countTreeNodes(n.children);
-  }
-  return total;
 }
 
 interface CardRenderOptions {
@@ -505,6 +496,7 @@ interface CardRenderOptions {
 
 function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
   const canEdit = Boolean(state.meta?.can_edit);
+  const canReply = canEdit && tweet.can_reply !== false;
   const statusBadge =
     tweet.status !== 'publish'
       ? `<span class="status-badge status-${tweet.status}">${getStatusLabel(tweet.status)}</span>`
@@ -561,7 +553,7 @@ function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
           ${
             canEdit
               ? `
-            <button type="button" class="mini-btn" data-action="open-reply" data-tweet-id="${tweet.id}">💬 返信</button>
+            ${canReply ? `<button type="button" class="mini-btn" data-action="open-reply" data-tweet-id="${tweet.id}">💬 返信</button>` : ''}
             <button type="button" class="mini-btn" data-action="copy-code" data-code="${escapeHtml(tweet.shortcode)}">引用</button>
             <button type="button" class="mini-btn" data-action="open-edit" data-tweet-id="${tweet.id}">編集</button>
           `
@@ -853,6 +845,10 @@ function findTweetById(id: number): TweetItem | null {
     const anc = state.activeThread.ancestors.find((t) => t.id === id);
     if (anc) {
       return anc;
+    }
+    const lin = state.activeThread.thread_replies?.find((t) => t.id === id);
+    if (lin) {
+      return lin;
     }
     const inTree = findInTree(state.activeThread.reply_tree, id);
     if (inTree) {
