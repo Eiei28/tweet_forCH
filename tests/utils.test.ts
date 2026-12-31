@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildBasicAuthHeader, normalizeSiteUrl } from '../src/storage';
+import {
+  buildBasicAuthHeader,
+  buildWpAuthorizeUrl,
+  extractWpAuthCallback,
+  normalizeSiteUrl,
+} from '../src/storage';
 import { countCharacters, escapeHtml, formatTweetContentHtml, getStatusLabel } from '../src/utils';
 
 describe('utils & storage', () => {
@@ -35,5 +40,24 @@ describe('utils & storage', () => {
       `Basic ${btoa('EIEI:abcd efgh')}`
     );
     expect(buildBasicAuthHeader('', 'abcd')).toBeNull();
+  });
+
+  it('WordPressワンタップ認証URLを正しく生成する', () => {
+    const url = buildWpAuthorizeUrl('https://eimemo.com/', 'https://eimemo.com/tweet-app/');
+    expect(url).toContain('https://eimemo.com/wp-admin/authorize-application.php?');
+    expect(url).toContain('app_name=CreateHub+Tweet+App');
+    expect(url).toContain('success_url=https%3A%2F%2Feimemo.com%2Ftweet-app%2F');
+  });
+
+  it('WordPress認証コールバックのクエリを正しく抽出する', () => {
+    const parsed = extractWpAuthCallback(
+      '?site_url=https%3A%2F%2Feimemo.com%2F&user_login=EIEI&password=abcd+efgh+1234'
+    );
+    expect(parsed).toEqual({
+      siteUrl: 'https://eimemo.com',
+      username: 'EIEI',
+      appPassword: 'abcd efgh 1234',
+    });
+    expect(extractWpAuthCallback('?user_login=EIEI')).toBeNull();
   });
 });

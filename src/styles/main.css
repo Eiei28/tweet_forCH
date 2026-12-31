@@ -8,7 +8,11 @@
   --text: #1c1a1a;
   --text-muted: #64748b;
   --border: #e2e8f0;
+  --thread-line: rgba(63, 191, 255, 0.45);
+  --amber: #d97706;
+  --amber-soft: rgba(245, 158, 11, 0.15);
   --danger: #ef4444;
+  --success: #16a34a;
   --radius: 14px;
 }
 
@@ -22,6 +26,10 @@
     --text: #faf8f7;
     --text-muted: #a1b0c0;
     --border: #3a4450;
+    --thread-line: rgba(96, 207, 255, 0.45);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.18);
+    --success: #4ade80;
   }
 }
 
@@ -56,8 +64,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -68,38 +76,85 @@ body {
 .app-header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .app-title-group h1 {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   line-height: 1.2;
 }
 
 .app-subtitle {
   margin: 1px 0 0;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
 }
 
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   color: var(--text);
-  font-size: 1rem;
+  font-size: 0.95rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
 }
 
-.icon-btn.is-connected {
+.pill-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.pill-login {
+  background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-dark);
+  color: #ffffff;
+}
+
+.pill-user {
+  padding-left: 5px;
+  border-color: var(--accent);
+}
+
+.mini-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.badge-num {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.7rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 400px) {
+  .pill-drafts .pill-label {
+    display: none;
+  }
 }
 
 .app-main {
@@ -116,6 +171,27 @@ body {
 .banner-info {
   background: var(--accent-soft);
   color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.banner-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.banner-success {
+  background: rgba(22, 163, 74, 0.14);
+  color: var(--success);
 }
 
 .banner-error {
@@ -161,13 +237,148 @@ body {
   font-weight: 700;
 }
 
-/* カード */
+/* タイムライン ＆ ぶら下がりスレッド */
 .tweet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tl-thread-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.tl-thread-root {
+  position: relative;
+}
+
+.tl-thread-root::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  bottom: -10px;
+  width: 2px;
+  height: 10px;
+  background: var(--thread-line);
+}
+
+.tl-thread-children {
+  position: relative;
+  margin-left: 24px;
+  padding-left: 16px;
+  padding-top: 8px;
+  border-left: 2px solid var(--thread-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tl-thread-child {
+  position: relative;
+}
+
+.tl-thread-child::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: 22px;
+  width: 14px;
+  height: 2px;
+  background: var(--thread-line);
+}
+
+.tl-thread-more {
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent-dark);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 詳細画面：戻るボタン ＆ 再帰スレッドツリー */
+.thread-back-bar {
+  margin-bottom: 12px;
+}
+
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.thread-node {
+  position: relative;
+  padding-bottom: 12px;
+}
+
+.thread-node::after {
+  content: "";
+  position: absolute;
+  left: 34px;
+  bottom: 0;
+  width: 2px;
+  height: 12px;
+  background: var(--thread-line);
+}
+
+.thread-reply-cta {
+  margin: 14px 0;
+  text-align: center;
+}
+
+.section-title {
+  font-size: 0.9rem;
+  margin: 16px 0 8px;
+  color: var(--text-muted);
+}
+
+.reply-tree-branch {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
+.reply-tree-branch.depth-1,
+.reply-tree-branch.depth-2,
+.reply-tree-branch.depth-3 {
+  margin-top: 8px;
+  margin-left: 18px;
+  padding-left: 14px;
+  border-left: 2px solid var(--thread-line);
+}
+
+.reply-tree-branch.depth-1 > .reply-tree-item,
+.reply-tree-branch.depth-2 > .reply-tree-item,
+.reply-tree-branch.depth-3 > .reply-tree-item {
+  position: relative;
+}
+
+.reply-tree-branch.depth-1 > .reply-tree-item::before,
+.reply-tree-branch.depth-2 > .reply-tree-item::before,
+.reply-tree-branch.depth-3 > .reply-tree-item::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 22px;
+  width: 12px;
+  height: 2px;
+  background: var(--thread-line);
+}
+
+/* カード */
 .tweet-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -181,6 +392,10 @@ body {
 
 .tweet-card.is-single {
   border-color: var(--accent);
+}
+
+.tweet-card.is-thread-child {
+  padding: 11px 12px;
 }
 
 .tweet-card.status-card-private {
@@ -206,12 +421,17 @@ body {
 }
 
 .avatar {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   object-fit: cover;
   border: 1px solid var(--border);
   display: block;
+}
+
+.tweet-card.is-thread-child .avatar {
+  width: 34px;
+  height: 34px;
 }
 
 .author-meta {
@@ -249,8 +469,8 @@ body {
 }
 
 .status-private {
-  background: rgba(245, 158, 11, 0.16);
-  color: #f59e0b;
+  background: var(--amber-soft);
+  color: var(--amber);
 }
 
 .status-draft {
@@ -387,31 +607,9 @@ body {
   cursor: pointer;
 }
 
-/* スレッド縦線 */
-.thread-node {
-  position: relative;
-  padding-bottom: 12px;
-}
-
-.thread-node::after {
-  content: "";
-  position: absolute;
-  left: 34px;
-  bottom: 0;
-  width: 2px;
-  height: 12px;
-  background: var(--accent);
-}
-
-.thread-reply-cta {
-  margin: 14px 0;
-  text-align: center;
-}
-
-.section-title {
-  font-size: 0.92rem;
-  margin: 16px 0 8px;
-  color: var(--text-muted);
+.mini-btn-danger {
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
 }
 
 /* フローティング投稿ボタン */
@@ -467,14 +665,6 @@ body {
   background: var(--surface-elevated);
   padding: 8px 10px;
   border-radius: 8px;
-  margin-bottom: 10px;
-}
-
-.field-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.84rem;
   margin-bottom: 10px;
 }
 
@@ -536,20 +726,18 @@ body {
   cursor: pointer;
 }
 
-.composer-footer {
+.composer-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 12px;
+  gap: 10px;
+  margin-top: 10px;
 }
 
-.composer-footer-left,
-.composer-footer-right {
-  display: flex;
-  align-items: center;
+.composer-status-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
   gap: 8px;
+  margin-top: 12px;
 }
 
 .upload-pill {
@@ -564,26 +752,22 @@ body {
 .char-count {
   font-size: 0.78rem;
   color: var(--text-muted);
-}
-
-select {
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-elevated);
-  color: var(--text);
-  font-size: 0.84rem;
+  margin-right: auto;
 }
 
 .btn-primary,
 .btn-secondary,
-.btn-danger {
-  padding: 8px 16px;
+.btn-danger,
+.btn-draft,
+.btn-private,
+.btn-danger-sm {
+  padding: 9px 12px;
   border-radius: 999px;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
   border: none;
+  text-align: center;
 }
 
 .btn-primary {
@@ -597,16 +781,145 @@ select {
   border: 1px solid var(--border);
 }
 
+.btn-draft {
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.btn-private {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
 .btn-danger {
   background: transparent;
   color: var(--danger);
   border: 1px solid rgba(239, 68, 68, 0.45);
 }
 
+.btn-danger-sm {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+/* 下書き一覧 */
+.draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface-elevated);
+}
+
+.draft-row-main {
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.draft-row-text {
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.draft-row-meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.draft-row-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 認証モーダル */
+.auth-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+
+.auth-status-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-onetap-box {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  margin-bottom: 12px;
+}
+
+.auth-section-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.btn-wp-login {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .settings-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .settings-field {
@@ -614,6 +927,10 @@ select {
   flex-direction: column;
   gap: 4px;
   font-size: 0.82rem;
+}
+
+.settings-field a {
+  color: var(--accent-dark);
 }
 
 .settings-field input {
@@ -635,6 +952,7 @@ select {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
 }
 
 .feedback-line {

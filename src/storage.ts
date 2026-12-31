@@ -47,6 +47,17 @@ export function saveConfig(config: AppConfig): AppConfig {
 }
 
 /**
+ * サイトURLは保持したまま認証情報のみクリアする（ログアウト用）
+ */
+export function clearAuth(currentConfig: AppConfig): AppConfig {
+  return saveConfig({
+    siteUrl: currentConfig.siteUrl,
+    username: '',
+    appPassword: '',
+  });
+}
+
+/**
  * サイトURL末尾のスラッシュを正規化する
  */
 export function normalizeSiteUrl(url: string): string {
@@ -73,4 +84,40 @@ export function buildBasicAuthHeader(username: string, appPassword: string): str
     binary += String.fromCharCode(b);
   });
   return `Basic ${btoa(binary)}`;
+}
+
+/**
+ * WordPress 標準のワンタップ認証画面（/wp-admin/authorize-application.php）URL を生成する
+ */
+export function buildWpAuthorizeUrl(siteUrl: string, returnUrl: string): string {
+  const base = normalizeSiteUrl(siteUrl) || 'https://eimemo.com';
+  const qs = new URLSearchParams({
+    app_name: 'CreateHub Tweet App',
+    success_url: returnUrl,
+  });
+  return `${base}/wp-admin/authorize-application.php?${qs.toString()}`;
+}
+
+export interface WpAuthCallbackResult {
+  siteUrl: string;
+  username: string;
+  appPassword: string;
+}
+
+/**
+ * WordPress ワンタップ認証からのリダイレクトクエリ（?user_login=...&password=...）を抽出する
+ */
+export function extractWpAuthCallback(search: string): WpAuthCallbackResult | null {
+  const params = new URLSearchParams(search);
+  const username = (params.get('user_login') ?? '').trim();
+  const appPassword = (params.get('password') ?? '').trim();
+  if (!username || !appPassword) {
+    return null;
+  }
+  const rawSiteUrl = normalizeSiteUrl(params.get('site_url') ?? '');
+  return {
+    siteUrl: rawSiteUrl,
+    username,
+    appPassword,
+  };
 }

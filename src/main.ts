@@ -1,8 +1,16 @@
 import { TweetApiClient } from './api';
-import { loadConfig, saveConfig } from './storage';
+import {
+  buildWpAuthorizeUrl,
+  clearAuth,
+  extractWpAuthCallback,
+  loadConfig,
+  saveConfig,
+} from './storage';
 import type {
   AppConfig,
+  ReplyTreeNode,
   SiteMetaResponse,
+  TweetAuthor,
   TweetItem,
   TweetMediaItem,
   TweetStatus,
@@ -14,12 +22,15 @@ interface AppState {
   config: AppConfig;
   meta: SiteMetaResponse | null;
   tweets: TweetItem[];
+  drafts: TweetItem[];
+  draftsLoaded: boolean;
   page: number;
   totalPages: number;
   filterAuthor: number;
   filterStatus: string;
   loading: boolean;
   error: string;
+  notice: string;
   view: 'timeline' | 'thread';
   activeThread: TweetThreadResponse | null;
   composerModal: {
@@ -28,13 +39,12 @@ interface AppState {
     targetTweet: TweetItem | null;
     replyToId: number;
     content: string;
-    authorId: number;
-    status: TweetStatus;
     media: TweetMediaItem[];
     submitting: boolean;
     uploadingText: string;
     feedback: string;
   };
+  draftsOpen: boolean;
   settingsOpen: boolean;
   settingsMessage: string;
   lightboxUrl: string;
@@ -47,12 +57,15 @@ const state: AppState = {
   config: initialConfig,
   meta: null,
   tweets: [],
+  drafts: [],
+  draftsLoaded: false,
   page: 1,
   totalPages: 1,
   filterAuthor: 0,
   filterStatus: 'all',
   loading: true,
   error: '',
+  notice: '',
   view: 'timeline',
   activeThread: null,
   composerModal: {
@@ -61,13 +74,12 @@ const state: AppState = {
     targetTweet: null,
     replyToId: 0,
     content: '',
-    authorId: 0,
-    status: 'publish',
     media: [],
     submitting: false,
     uploadingText: '',
     feedback: '',
   },
+  draftsOpen: false,
   settingsOpen: false,
   settingsMessage: '',
   lightboxUrl: '',
@@ -76,12 +88,31 @@ const state: AppState = {
 const rootEl = document.getElementById('app') as HTMLElement;
 
 /**
- * アプリ起動時の初期化
+ * アプリ起動時の初期化（WordPress ワンタップ認証コールバックもここで処理）
  */
 async function bootstrap(): Promise<void> {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+
+  // WordPress /wp-admin/authorize-application.php からの戻りパラメータを取り込む
+  const callback = extractWpAuthCallback(window.location.search);
+  if (callback) {
+    const isSameOrigin = callback.siteUrl && callback.siteUrl === window.location.origin;
+    const saved = saveConfig({
+      siteUrl: isSameOrigin ? '' : callback.siteUrl || state.config.siteUrl,
+      username: callback.username,
+      appPassword: callback.appPassword,
+    });
+    state.config = saved;
+    api.updateConfig(saved);
+    state.notice = `WordPress アカウント（${callback.username}）でログインしました！`;
+
+    // URLやブラウザ履歴にパスワードを残さないよう即座にクエリを除去する
+    const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+
   render();
   await refreshAll();
 }
@@ -94,6 +125,12 @@ async function refreshAll(): Promise<void> {
   try {
     state.meta = await api.getMeta();
     await loadTimeline(1, false);
+    if (state.meta.can_edit) {
+      await loadDrafts();
+    } else {
+      state.drafts = [];
+      state.draftsLoaded = false;
+    }
   } catch (err) {
     state.error = err instanceof Error ? err.message : 'データの読み込みに失敗しました。';
   } finally {
@@ -114,6 +151,19 @@ async function loadTimeline(page: number, append: boolean): Promise<void> {
   state.tweets = append ? [...state.tweets, ...res.items] : res.items;
 }
 
+async function loadDrafts(): Promise<void> {
+  try {
+    const res = await api.getDrafts();
+    state.drafts = res.items;
+    state.draftsLoaded = true;
+    if (state.meta) {
+      state.meta.draft_count = res.total;
+    }
+  } catch {
+    state.drafts = [];
+  }
+}
+
 async function openThread(tweetId: number): Promise<void> {
   state.loading = true;
   state.error = '';
@@ -131,19 +181,12 @@ async function openThread(tweetId: number): Promise<void> {
 }
 
 function openComposer(mode: 'create' | 'edit' | 'reply', target: TweetItem | null = null): void {
-  const defaultAuthor =
-    target && mode === 'edit'
-      ? target.author.id
-      : state.meta?.current_user_id || state.meta?.authors?.[0]?.id || 0;
-
   state.composerModal = {
     open: true,
     mode,
     targetTweet: target,
     replyToId: mode === 'reply' && target ? target.id : 0,
     content: mode === 'edit' && target ? target.content : '',
-    authorId: defaultAuthor,
-    status: mode === 'edit' && target ? target.status : 'publish',
     media: mode === 'edit' && target ? [...target.media] : [],
     submitting: false,
     uploadingText: '',
@@ -156,11 +199,36 @@ function openComposer(mode: 'create' | 'edit' | 'reply', target: TweetItem | nul
   }
 }
 
+function getCurrentUser(): TweetAuthor | null {
+  if (!state.meta?.authenticated || !state.meta.current_user_id) {
+    return null;
+  }
+  return state.meta.authors.find((a) => a.id === state.meta?.current_user_id) ?? null;
+}
+
 /**
  * 画面全体のレンダリング
  */
 function render(): void {
   const canEdit = Boolean(state.meta?.can_edit);
+  const currentUser = getCurrentUser();
+  const draftCount = state.draftsLoaded ? state.drafts.length : state.meta?.draft_count ?? 0;
+
+  const authButtonHtml = canEdit
+    ? `
+      <button type="button" class="pill-btn pill-drafts" data-action="open-drafts" title="下書き一覧">
+        📝 <span class="pill-label">下書き</span>${draftCount > 0 ? `<span class="badge-num">${draftCount}</span>` : ''}
+      </button>
+      <button type="button" class="pill-btn pill-user" data-action="open-settings" title="アカウント・設定">
+        ${currentUser ? `<img class="mini-avatar" src="${escapeHtml(currentUser.avatar_url)}" alt="" />` : '✓'}
+        <span class="pill-label">${escapeHtml(currentUser?.display_name ?? state.config.username ?? 'ログイン中')}</span>
+      </button>
+    `
+    : `
+      <button type="button" class="pill-btn pill-login" data-action="open-settings">
+        🔑 ログイン
+      </button>
+    `;
 
   rootEl.innerHTML = `
     <div class="app-shell">
@@ -178,13 +246,21 @@ function render(): void {
         </div>
         <div class="app-header-right">
           <button type="button" class="icon-btn" data-action="refresh" title="更新" aria-label="更新">↻</button>
-          <button type="button" class="icon-btn ${canEdit ? 'is-connected' : ''}" data-action="open-settings" title="接続設定" aria-label="設定">⚙</button>
+          ${authButtonHtml}
         </div>
       </header>
 
       <main class="app-main">
+        ${state.notice ? `<div class="banner banner-success">${escapeHtml(state.notice)}</div>` : ''}
         ${state.error ? `<div class="banner banner-error">${escapeHtml(state.error)}</div>` : ''}
-        ${!canEdit && !state.loading ? `<div class="banner banner-info">閲覧モード中（投稿・編集・非公開閲覧には右上の ⚙ からログイン設定を行ってください）</div>` : ''}
+        ${
+          !canEdit && !state.loading
+            ? `<div class="banner banner-info">
+                <span>閲覧専用モード中（投稿・編集・非公開閲覧にはログインが必要です）</span>
+                <button type="button" class="banner-btn" data-action="open-settings">WordPress でログイン</button>
+              </div>`
+            : ''
+        }
         ${state.view === 'timeline' ? renderTimelineView() : renderThreadView()}
       </main>
 
@@ -195,7 +271,8 @@ function render(): void {
       }
 
       ${state.composerModal.open ? renderComposerModal() : ''}
-      ${state.settingsOpen ? renderSettingsModal() : ''}
+      ${state.draftsOpen ? renderDraftsModal() : ''}
+      ${state.settingsOpen ? renderAuthModal() : ''}
       ${state.lightboxUrl ? renderLightbox() : ''}
     </div>
   `;
@@ -221,14 +298,14 @@ function renderTimelineView(): string {
     </div>`
       : '';
 
+  // 下書きはタイムラインから完全分離（ヘッダーの「📝 下書き」から管理）
   const statusTabs = canEdit
     ? `
     <div class="filter-row">
       ${[
-        ['all', '全ステータス'],
-        ['publish', '公開'],
-        ['private', '🔒 非公開'],
-        ['draft', '📝 下書き'],
+        ['all', 'すべて（公開＋非公開）'],
+        ['publish', '公開のみ'],
+        ['private', '🔒 非公開のみ'],
       ]
         .map(
           ([key, label]) =>
@@ -244,7 +321,7 @@ function renderTimelineView(): string {
 
   const listHtml =
     state.tweets.length > 0
-      ? state.tweets.map((t) => renderTweetCard(t, true)).join('')
+      ? state.tweets.map((t) => renderTimelineThread(t)).join('')
       : '<div class="empty-state">つぶやきはまだありません。</div>';
 
   const loadMoreHtml =
@@ -259,17 +336,62 @@ function renderTimelineView(): string {
   `;
 }
 
+/**
+ * タイムラインの親ツイート＋ぶら下がり子ツイート（最大2件）を描画する
+ */
+function renderTimelineThread(tweet: TweetItem): string {
+  const children = tweet.thread_children ?? [];
+  const remaining = tweet.thread_remaining ?? 0;
+
+  if (children.length === 0) {
+    return renderTweetCard(tweet, { clickable: true, showReplyBanner: true });
+  }
+
+  const childrenHtml = children
+    .map(
+      (child, idx) => `
+      <div class="tl-thread-child ${idx === children.length - 1 && remaining === 0 ? 'is-last' : ''}">
+        ${renderTweetCard(child, { clickable: true, showReplyBanner: false, isThreadChild: true })}
+      </div>`
+    )
+    .join('');
+
+  const moreHtml =
+    remaining > 0
+      ? `<button type="button" class="tl-thread-more" data-open-thread="${tweet.id}">💬 さらに ${remaining} 件の返信を表示 →</button>`
+      : '';
+
+  return `
+    <div class="tl-thread-group">
+      <div class="tl-thread-root">
+        ${renderTweetCard(tweet, { clickable: true, showReplyBanner: false, hasChildren: true })}
+      </div>
+      <div class="tl-thread-children">
+        ${childrenHtml}
+        ${moreHtml}
+      </div>
+    </div>
+  `;
+}
+
 function renderThreadView(): string {
   if (state.loading || !state.activeThread) {
     return '<div class="empty-state">スレッドを読み込み中…</div>';
   }
-  const { ancestors, tweet, replies } = state.activeThread;
+  const { ancestors, tweet, reply_tree } = state.activeThread;
   const canEdit = Boolean(state.meta?.can_edit);
+  const totalReplies = countTreeNodes(reply_tree);
+
+  const backButtonHtml = `
+    <div class="thread-back-bar">
+      <button type="button" class="back-btn" data-action="back">← タイムラインへ戻る</button>
+    </div>
+  `;
 
   const ancestorsHtml =
     ancestors.length > 0
       ? `<div class="thread-ancestors">${ancestors
-          .map((a) => `<div class="thread-node">${renderTweetCard(a, true, false)}</div>`)
+          .map((a) => `<div class="thread-node">${renderTweetCard(a, { clickable: true, showReplyBanner: false })}</div>`)
           .join('')}</div>`
       : '';
 
@@ -278,21 +400,58 @@ function renderThreadView(): string {
     : '';
 
   const repliesHtml =
-    replies.length > 0
-      ? `<h2 class="section-title">返信（${replies.length}件）</h2><div class="tweet-list">${replies
-          .map((r) => renderTweetCard(r, true, false))
-          .join('')}</div>`
+    reply_tree.length > 0
+      ? `<h2 class="section-title">返信スレッド（${totalReplies}件）</h2><div class="reply-tree-root">${renderReplyTree(reply_tree, 0)}</div>`
       : '';
 
   return `
+    ${backButtonHtml}
     ${ancestorsHtml}
-    ${renderTweetCard(tweet, false, ancestors.length === 0)}
+    ${renderTweetCard(tweet, { clickable: false, showReplyBanner: ancestors.length === 0 })}
     ${replyBtnHtml}
     ${repliesHtml}
   `;
 }
 
-function renderTweetCard(tweet: TweetItem, clickable: boolean, showReplyBanner = true): string {
+/**
+ * 詳細画面の返信ツリーを再帰的にぶら下げ描画する
+ */
+function renderReplyTree(nodes: ReplyTreeNode[], depth: number): string {
+  if (!nodes || nodes.length === 0) {
+    return '';
+  }
+  const cappedDepth = Math.min(depth, 3);
+  return `
+    <div class="reply-tree-branch depth-${cappedDepth}">
+      ${nodes
+        .map(
+          (node) => `
+          <div class="reply-tree-item ${node.children.length > 0 ? 'has-children' : ''}">
+            ${renderTweetCard(node.tweet, { clickable: true, showReplyBanner: false, isThreadChild: depth > 0 })}
+            ${node.children.length > 0 ? renderReplyTree(node.children, depth + 1) : ''}
+          </div>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function countTreeNodes(nodes: ReplyTreeNode[]): number {
+  let total = 0;
+  for (const n of nodes) {
+    total += 1 + countTreeNodes(n.children);
+  }
+  return total;
+}
+
+interface CardRenderOptions {
+  clickable: boolean;
+  showReplyBanner: boolean;
+  isThreadChild?: boolean;
+  hasChildren?: boolean;
+}
+
+function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
   const canEdit = Boolean(state.meta?.can_edit);
   const statusBadge =
     tweet.status !== 'publish'
@@ -300,17 +459,25 @@ function renderTweetCard(tweet: TweetItem, clickable: boolean, showReplyBanner =
       : '';
 
   const replyBanner =
-    showReplyBanner && tweet.reply_parent
+    opts.showReplyBanner && tweet.reply_parent
       ? `<div class="reply-banner" data-open-thread="${tweet.reply_parent.id}">↩ ${escapeHtml(tweet.reply_parent.author_name)} への返信：${escapeHtml(tweet.reply_parent.excerpt)}</div>`
       : '';
 
   const bodyHtml = formatTweetContentHtml(tweet.content);
   const mediaHtml = renderMediaHtml(tweet.media);
 
+  const classes = [
+    'tweet-card',
+    opts.clickable ? 'is-clickable' : 'is-single',
+    `status-card-${tweet.status}`,
+    opts.isThreadChild ? 'is-thread-child' : '',
+    opts.hasChildren ? 'has-thread-children' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return `
-    <article class="tweet-card ${clickable ? 'is-clickable' : 'is-single'} status-card-${tweet.status}" ${
-      clickable ? `data-card-thread="${tweet.id}"` : ''
-    }>
+    <article class="${classes}" ${opts.clickable ? `data-card-thread="${tweet.id}"` : ''}>
       ${replyBanner}
       <div class="tweet-header">
         <a class="author-link" href="${escapeHtml(tweet.author.profile_url)}" target="_blank" rel="noopener noreferrer">
@@ -322,7 +489,7 @@ function renderTweetCard(tweet: TweetItem, clickable: boolean, showReplyBanner =
             <span class="author-handle">@${escapeHtml(tweet.author.user_login)}</span>
             ${statusBadge}
           </div>
-          <div class="tweet-time">${escapeHtml(clickable ? tweet.relative_time : tweet.date)}</div>
+          <div class="tweet-time">${escapeHtml(opts.clickable ? tweet.relative_time : tweet.date)}</div>
         </div>
       </div>
 
@@ -333,7 +500,7 @@ function renderTweetCard(tweet: TweetItem, clickable: boolean, showReplyBanner =
         <div class="footer-left">
           <span class="date-full">${escapeHtml(tweet.date)}</span>
           ${
-            tweet.reply_count > 0 && clickable
+            tweet.reply_count > 0 && opts.clickable
               ? `<span class="reply-count-pill">💬 ${tweet.reply_count}</span>`
               : ''
           }
@@ -396,26 +563,19 @@ function renderMediaHtml(media: TweetMediaItem[]): string {
   return html;
 }
 
+/**
+ * 3ボタン式コンポーザーモーダル（投稿者選択なし＝ログイン中ユーザーで投稿）
+ */
 function renderComposerModal(): string {
   const m = state.composerModal;
-  const authors = state.meta?.authors ?? [];
-  const title = m.mode === 'edit' ? 'つぶやきを編集' : m.mode === 'reply' ? 'スレッドに返信' : '新しいつぶやき';
-
-  const authorSelect =
-    state.meta?.can_switch_author && authors.length > 1
-      ? `
-    <label class="field-inline">
-      <span>投稿者</span>
-      <select data-composer-author>
-        ${authors
-          .map(
-            (a) =>
-              `<option value="${a.id}" ${a.id === m.authorId ? 'selected' : ''}>${escapeHtml(a.display_name)} (@${escapeHtml(a.user_login)})</option>`
-          )
-          .join('')}
-      </select>
-    </label>`
-      : '';
+  const isDraftEdit = m.mode === 'edit' && m.targetTweet?.status === 'draft';
+  const title = isDraftEdit
+    ? '下書きを編集'
+    : m.mode === 'edit'
+      ? 'つぶやきを編集'
+      : m.mode === 'reply'
+        ? 'スレッドに返信'
+        : '新しいつぶやき';
 
   const previewHtml =
     m.media.length > 0
@@ -434,6 +594,10 @@ function renderComposerModal(): string {
           .join('')}</div>`
       : '';
 
+  const draftBtnLabel = isDraftEdit ? '下書き更新' : '下書き保存';
+  const privateBtnLabel = '🔒 非公開';
+  const publishBtnLabel = m.mode === 'reply' ? '公開で返信' : '公開する';
+
   return `
     <div class="modal-backdrop" data-close-modal="composer">
       <div class="modal-sheet" role="dialog" aria-modal="true">
@@ -449,70 +613,148 @@ function renderComposerModal(): string {
         }
 
         <div class="composer-body">
-          ${authorSelect}
           <textarea class="composer-textarea" rows="5" placeholder="いま考えてること…（文字数制限なし）" data-composer-textarea>${escapeHtml(m.content)}</textarea>
           ${previewHtml}
           ${m.uploadingText ? `<div class="feedback-line">${escapeHtml(m.uploadingText)}</div>` : ''}
           ${m.feedback ? `<div class="feedback-line is-error">${escapeHtml(m.feedback)}</div>` : ''}
         </div>
 
-        <div class="composer-footer">
-          <div class="composer-footer-left">
-            <label class="upload-pill">
-              📎 メディア
-              <input type="file" accept="image/*,video/*,audio/*" multiple hidden data-composer-file />
-            </label>
-            <span class="char-count" data-composer-count>${countCharacters(m.content)}文字</span>
-          </div>
-          <div class="composer-footer-right">
-            <select data-composer-status aria-label="公開状態">
-              <option value="publish" ${m.status === 'publish' ? 'selected' : ''}>公開</option>
-              <option value="private" ${m.status === 'private' ? 'selected' : ''}>非公開</option>
-              <option value="draft" ${m.status === 'draft' ? 'selected' : ''}>下書き</option>
-            </select>
-            ${
-              m.mode === 'edit'
-                ? '<button type="button" class="btn-danger" data-action="delete-tweet">削除</button>'
-                : ''
-            }
-            <button type="button" class="btn-primary" data-action="submit-composer" ${m.submitting ? 'disabled' : ''}>
-              ${m.submitting ? '送信中…' : m.mode === 'edit' ? '保存' : '投稿'}
-            </button>
-          </div>
+        <div class="composer-toolbar">
+          <label class="upload-pill">
+            📎 メディア追加
+            <input type="file" accept="image/*,video/*,audio/*" multiple hidden data-composer-file />
+          </label>
+          <span class="char-count" data-composer-count>${countCharacters(m.content)}文字</span>
+          ${
+            m.mode === 'edit'
+              ? '<button type="button" class="btn-danger-sm" data-action="delete-tweet">🗑 削除</button>'
+              : ''
+          }
+        </div>
+
+        <div class="composer-status-actions">
+          <button type="button" class="btn-draft" data-submit-status="draft" ${m.submitting ? 'disabled' : ''}>
+            📝 ${draftBtnLabel}
+          </button>
+          <button type="button" class="btn-private" data-submit-status="private" ${m.submitting ? 'disabled' : ''}>
+            ${privateBtnLabel}
+          </button>
+          <button type="button" class="btn-primary" data-submit-status="publish" ${m.submitting ? 'disabled' : ''}>
+            ${m.submitting ? '送信中…' : publishBtnLabel}
+          </button>
         </div>
       </div>
     </div>
   `;
 }
 
-function renderSettingsModal(): string {
+/**
+ * 下書き専用モーダル（TLとは完全分離）
+ */
+function renderDraftsModal(): string {
+  const listHtml =
+    state.drafts.length > 0
+      ? state.drafts
+          .map(
+            (d) => `
+          <div class="draft-row">
+            <div class="draft-row-main" data-edit-draft="${d.id}">
+              <div class="draft-row-text">${escapeHtml(d.excerpt || '(メディアのみ)')}</div>
+              <div class="draft-row-meta">
+                <span>${escapeHtml(d.date)}</span>
+                ${d.media.length > 0 ? `<span>📎 ${d.media.length}件</span>` : ''}
+                ${d.reply_parent ? `<span>↩ 返信の下書き</span>` : ''}
+              </div>
+            </div>
+            <div class="draft-row-actions">
+              <button type="button" class="mini-btn" data-edit-draft="${d.id}">開く</button>
+              <button type="button" class="mini-btn mini-btn-danger" data-delete-draft="${d.id}">削除</button>
+            </div>
+          </div>`
+          )
+          .join('')
+      : '<div class="empty-state">保存された下書きはありません。</div>';
+
+  return `
+    <div class="modal-backdrop" data-close-modal="drafts">
+      <div class="modal-sheet" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <strong>📝 下書き一覧（${state.drafts.length}件）</strong>
+          <button type="button" class="icon-btn" data-action="close-drafts">✕</button>
+        </div>
+        <p class="settings-hint">下書きはタイムラインには表示されません。タップすると編集画面で開き、「公開する」「🔒 非公開」で投稿できます。</p>
+        <div class="draft-list">${listHtml}</div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * WordPress ログイン / アカウント設定モーダル
+ */
+function renderAuthModal(): string {
+  const canEdit = Boolean(state.meta?.can_edit);
+  const currentUser = getCurrentUser();
+  const baseSite = state.config.siteUrl || (window.location.hostname === 'localhost' ? 'https://eimemo.com' : window.location.origin);
+  const returnUrl = `${window.location.origin}${window.location.pathname}`;
+  const wpAuthorizeUrl = buildWpAuthorizeUrl(baseSite, returnUrl);
+  const wpProfileUrl = `${baseSite.replace(/\/+$/, '')}/wp-admin/profile.php#application-passwords-section`;
+
+  const loggedInCard = canEdit
+    ? `
+      <div class="auth-status-card">
+        <div class="auth-status-user">
+          ${currentUser ? `<img class="avatar" src="${escapeHtml(currentUser.avatar_url)}" alt="" />` : ''}
+          <div>
+            <strong>${escapeHtml(currentUser?.display_name ?? state.config.username)}</strong>
+            <div class="tweet-time">@${escapeHtml(currentUser?.user_login ?? state.config.username)} としてログイン中</div>
+          </div>
+        </div>
+        <button type="button" class="btn-danger" data-action="logout">ログアウト</button>
+      </div>
+    `
+    : `
+      <div class="auth-onetap-box">
+        <div class="auth-section-title">方法1：WordPress でワンタップログイン（Safari / PC向け）</div>
+        <p class="settings-hint">
+          WordPress の公式認証画面を開き、ログインして「承認」を押すだけで自動的に連携されます。
+        </p>
+        <a class="btn-wp-login" href="${escapeHtml(wpAuthorizeUrl)}">🔑 WordPress アカウントでログイン</a>
+      </div>
+      <div class="auth-divider"><span>または（iOS ホーム画面アプリ向け）</span></div>
+    `;
+
   return `
     <div class="modal-backdrop" data-close-modal="settings">
       <div class="modal-sheet" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <strong>⚙ WordPress 接続設定</strong>
+          <strong>${canEdit ? '👤 アカウント・接続設定' : '🔑 WordPress ログイン'}</strong>
           <button type="button" class="icon-btn" data-action="close-settings">✕</button>
         </div>
+
+        ${loggedInCard}
+
         <form class="settings-form" data-settings-form>
-          <label class="settings-field">
-            <span>サイトURL（同一ドメイン配置時は空欄でもOK）</span>
-            <input type="url" name="siteUrl" placeholder="https://eimemo.com" value="${escapeHtml(state.config.siteUrl)}" />
-          </label>
+          ${!canEdit ? '<div class="auth-section-title">方法2：ユーザー名 ＋ アプリケーションパスワードでログイン</div>' : '<div class="auth-section-title">接続先・認証情報の変更</div>'}
           <label class="settings-field">
             <span>WordPress ユーザー名</span>
             <input type="text" name="username" autocomplete="username" placeholder="EIEI" value="${escapeHtml(state.config.username)}" />
           </label>
           <label class="settings-field">
-            <span>アプリケーションパスワード</span>
+            <span>アプリケーションパスワード（<a href="${escapeHtml(wpProfileUrl)}" target="_blank" rel="noopener noreferrer">WPプロフィールで発行 ↗</a>）</span>
             <input type="password" name="appPassword" autocomplete="current-password" placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" value="${escapeHtml(state.config.appPassword)}" />
           </label>
+          <label class="settings-field">
+            <span>サイトURL（通常は空欄のままでOK）</span>
+            <input type="url" name="siteUrl" placeholder="https://eimemo.com" value="${escapeHtml(state.config.siteUrl)}" />
+          </label>
           <p class="settings-hint">
-            認証情報はこの端末（ブラウザの localStorage）にのみ保存されます。未入力のまま保存すると閲覧専用モードになります。
+            ※認証情報はこの端末内（localStorage）にのみ保存され、GitHubやサーバーには一切保存されません。未ログイン状態では閲覧専用となり、他人が投稿することはできません。
           </p>
           ${state.settingsMessage ? `<div class="feedback-line">${escapeHtml(state.settingsMessage)}</div>` : ''}
           <div class="settings-actions">
             <button type="button" class="btn-secondary" data-action="close-settings">閉じる</button>
-            <button type="submit" class="btn-primary">接続テスト ＆ 保存</button>
+            <button type="submit" class="btn-primary">ログイン ＆ 接続確認</button>
           </div>
         </form>
       </div>
@@ -529,10 +771,32 @@ function renderLightbox(): string {
   `;
 }
 
+function findInTree(nodes: ReplyTreeNode[], id: number): TweetItem | null {
+  for (const node of nodes) {
+    if (node.tweet.id === id) {
+      return node.tweet;
+    }
+    const found = findInTree(node.children, id);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
 function findTweetById(id: number): TweetItem | null {
-  const fromList = state.tweets.find((t) => t.id === id);
-  if (fromList) {
-    return fromList;
+  for (const t of state.tweets) {
+    if (t.id === id) {
+      return t;
+    }
+    const child = t.thread_children?.find((c) => c.id === id);
+    if (child) {
+      return child;
+    }
+  }
+  const draft = state.drafts.find((d) => d.id === id);
+  if (draft) {
+    return draft;
   }
   if (state.activeThread) {
     if (state.activeThread.tweet.id === id) {
@@ -542,9 +806,9 @@ function findTweetById(id: number): TweetItem | null {
     if (anc) {
       return anc;
     }
-    const rep = state.activeThread.replies.find((t) => t.id === id);
-    if (rep) {
-      return rep;
+    const inTree = findInTree(state.activeThread.reply_tree, id);
+    if (inTree) {
+      return inTree;
     }
   }
   return null;
@@ -560,6 +824,7 @@ function bindEvents(): void {
       const action = el.dataset.action;
 
       if (action === 'refresh') {
+        state.notice = '';
         if (state.view === 'thread' && state.activeThread) {
           await openThread(state.activeThread.tweet.id);
         } else {
@@ -575,6 +840,24 @@ function bindEvents(): void {
         render();
       } else if (action === 'close-settings') {
         state.settingsOpen = false;
+        render();
+      } else if (action === 'logout') {
+        state.config = clearAuth(state.config);
+        api.updateConfig(state.config);
+        state.settingsOpen = false;
+        state.draftsOpen = false;
+        state.drafts = [];
+        state.draftsLoaded = false;
+        state.filterStatus = 'all';
+        state.notice = 'ログアウトしました（閲覧専用モードに戻りました）。';
+        await refreshAll();
+      } else if (action === 'open-drafts') {
+        state.draftsOpen = true;
+        render();
+        await loadDrafts();
+        render();
+      } else if (action === 'close-drafts') {
+        state.draftsOpen = false;
         render();
       } else if (action === 'open-create') {
         openComposer('create', null);
@@ -608,12 +891,49 @@ function bindEvents(): void {
         await loadTimeline(state.page + 1, true).catch(() => {});
         state.loading = false;
         render();
-      } else if (action === 'submit-composer') {
-        await submitComposer();
       } else if (action === 'delete-tweet') {
         await handleDeleteTweet();
       } else if (action === 'close-lightbox') {
         state.lightboxUrl = '';
+        render();
+      }
+    });
+  });
+
+  // 3ボタン送信（下書き / 非公開 / 公開）
+  rootEl.querySelectorAll<HTMLElement>('[data-submit-status]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const status = (btn.dataset.submitStatus || 'publish') as TweetStatus;
+      await submitComposer(status);
+    });
+  });
+
+  // 下書きを開く・削除
+  rootEl.querySelectorAll<HTMLElement>('[data-edit-draft]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const id = Number(el.dataset.editDraft || 0);
+      const draft = state.drafts.find((d) => d.id === id);
+      if (draft) {
+        state.draftsOpen = false;
+        openComposer('edit', draft);
+      }
+    });
+  });
+
+  rootEl.querySelectorAll<HTMLElement>('[data-delete-draft]').forEach((el) => {
+    el.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const id = Number(el.dataset.deleteDraft || 0);
+      if (!id || !window.confirm('この下書きを削除しますか？')) {
+        return;
+      }
+      try {
+        await api.deleteTweet(id);
+        await loadDrafts();
+        render();
+      } catch (err) {
+        state.error = err instanceof Error ? err.message : '下書きの削除に失敗しました。';
         render();
       }
     });
@@ -660,7 +980,7 @@ function bindEvents(): void {
     });
   });
 
-  // 返信元バナーからスレッド遷移
+  // 返信元バナー／さらに返信ボタンからスレッド遷移
   rootEl.querySelectorAll<HTMLElement>('[data-open-thread]').forEach((el) => {
     el.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -686,8 +1006,11 @@ function bindEvents(): void {
       if (ev.target !== backdrop) {
         return;
       }
-      if (backdrop.dataset.closeModal === 'composer') {
+      const kind = backdrop.dataset.closeModal;
+      if (kind === 'composer') {
         state.composerModal.open = false;
+      } else if (kind === 'drafts') {
+        state.draftsOpen = false;
       } else {
         state.settingsOpen = false;
       }
@@ -704,20 +1027,6 @@ function bindEvents(): void {
       if (countEl) {
         countEl.textContent = `${countCharacters(ta.value)}文字`;
       }
-    });
-  }
-
-  const authorSel = rootEl.querySelector<HTMLSelectElement>('[data-composer-author]');
-  if (authorSel) {
-    authorSel.addEventListener('change', () => {
-      state.composerModal.authorId = Number(authorSel.value || 0);
-    });
-  }
-
-  const statusSel = rootEl.querySelector<HTMLSelectElement>('[data-composer-status]');
-  if (statusSel) {
-    statusSel.addEventListener('change', () => {
-      state.composerModal.status = statusSel.value as TweetStatus;
     });
   }
 
@@ -759,7 +1068,7 @@ function bindEvents(): void {
     });
   });
 
-  // 設定フォーム送信
+  // ログイン／設定フォーム送信
   const settingsForm = rootEl.querySelector<HTMLFormElement>('[data-settings-form]');
   if (settingsForm) {
     settingsForm.addEventListener('submit', async (ev) => {
@@ -773,18 +1082,22 @@ function bindEvents(): void {
       state.config = nextConfig;
       api.updateConfig(nextConfig);
 
-      state.settingsMessage = '接続を確認中…';
+      state.settingsMessage = 'WordPress へログイン確認中…';
       render();
 
       try {
         const meta = await api.getMeta();
         state.meta = meta;
         if (nextConfig.username && !meta.authenticated) {
-          state.settingsMessage = '接続できましたが認証されませんでした（ユーザー名・アプリケーションパスワード・.htaccess設定を確認してください）';
+          state.settingsMessage =
+            '❌ 認証できませんでした（ユーザー名・アプリケーションパスワード・.htaccess の Authorization 設定を確認してください）';
+        } else if (meta.can_edit) {
+          state.settingsMessage = '✅ ログイン成功！投稿・編集・下書き管理が使えます。';
+          state.notice = '';
+          await loadTimeline(1, false);
+          await loadDrafts();
         } else {
-          state.settingsMessage = meta.can_edit
-            ? '✅ 認証成功！投稿・編集が使えます。'
-            : '✅ 接続成功（閲覧モード）';
+          state.settingsMessage = '✅ 接続成功（閲覧専用モード）';
           await loadTimeline(1, false);
         }
       } catch (err) {
@@ -795,7 +1108,7 @@ function bindEvents(): void {
   }
 }
 
-async function submitComposer(): Promise<void> {
+async function submitComposer(status: TweetStatus): Promise<void> {
   const m = state.composerModal;
   const mediaIds = m.media.map((x) => x.id);
   if (!m.content.trim() && mediaIds.length === 0) {
@@ -813,20 +1126,21 @@ async function submitComposer(): Promise<void> {
       await api.updateTweet(m.targetTweet.id, {
         content: m.content,
         media_ids: mediaIds,
-        author_id: m.authorId || undefined,
-        status: m.status,
+        status,
       });
     } else {
       await api.createTweet({
         content: m.content,
         media_ids: mediaIds,
-        author_id: m.authorId || undefined,
         reply_to: m.replyToId || undefined,
-        status: m.status,
+        status,
       });
     }
 
     m.open = false;
+    state.notice = status === 'draft' ? '下書きに保存しました（ヘッダーの「📝 下書き」から確認できます）。' : '';
+    await loadDrafts();
+
     if (state.view === 'thread' && state.activeThread) {
       await openThread(state.activeThread.tweet.id);
     } else {
@@ -855,6 +1169,7 @@ async function handleDeleteTweet(): Promise<void> {
       state.view = 'timeline';
       state.activeThread = null;
     }
+    await loadDrafts();
     await loadTimeline(1, false);
     render();
   } catch (err) {

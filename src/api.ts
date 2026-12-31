@@ -1,6 +1,7 @@
 import { buildBasicAuthHeader } from './storage';
 import type {
   AppConfig,
+  DraftsListResponse,
   SiteMetaResponse,
   TweetItem,
   TweetMediaItem,
@@ -10,7 +11,7 @@ import type {
 } from './types';
 
 /**
- * WordPress EH Micro Tweet REST API クライアント
+ * WordPress EH Micro Tweet REST API クライアント（v1.2.0）
  */
 export class TweetApiClient {
   private config: AppConfig;
@@ -62,7 +63,7 @@ export class TweetApiClient {
     return this.requestJson<SiteMetaResponse>('/wp-json/eh-tweet/v1/meta');
   }
 
-  /** つぶやき一覧の取得 */
+  /** つぶやきタイムライン一覧の取得（ぶら下がり子スレッド付き、下書き除外） */
   public async getTweets(params: {
     page?: number;
     perPage?: number;
@@ -72,6 +73,7 @@ export class TweetApiClient {
     const qs = new URLSearchParams();
     qs.set('page', String(params.page ?? 1));
     qs.set('per_page', String(params.perPage ?? 20));
+    qs.set('threaded', '1');
     if (params.author && params.author > 0) {
       qs.set('author', String(params.author));
     }
@@ -81,16 +83,20 @@ export class TweetApiClient {
     return this.requestJson<TweetsListResponse>(`/wp-json/eh-tweet/v1/tweets?${qs.toString()}`);
   }
 
-  /** 単体つぶやき＋スレッド（親・返信一覧）の取得 */
+  /** 下書き一覧の取得（ログイン済み編集者専用） */
+  public async getDrafts(): Promise<DraftsListResponse> {
+    return this.requestJson<DraftsListResponse>('/wp-json/eh-tweet/v1/drafts');
+  }
+
+  /** 単体つぶやき＋スレッド（祖先＋再帰ツリー返信）の取得 */
   public async getThread(id: number): Promise<TweetThreadResponse> {
     return this.requestJson<TweetThreadResponse>(`/wp-json/eh-tweet/v1/tweets/${id}`);
   }
 
-  /** 新規つぶやき／返信の投稿 */
+  /** 新規つぶやき／返信の投稿（ログイン中ユーザーで投稿） */
   public async createTweet(payload: {
     content: string;
     media_ids: number[];
-    author_id?: number;
     reply_to?: number;
     status: TweetStatus;
   }): Promise<TweetItem> {
@@ -101,13 +107,12 @@ export class TweetApiClient {
     });
   }
 
-  /** 既存つぶやきの更新 */
+  /** 既存つぶやき・下書きの更新 */
   public async updateTweet(
     id: number,
     payload: {
       content: string;
       media_ids: number[];
-      author_id?: number;
       status: TweetStatus;
     }
   ): Promise<TweetItem> {

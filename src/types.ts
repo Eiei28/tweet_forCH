@@ -1,5 +1,5 @@
 /**
- * CreateHub つぶやきアプリの共通データ型定義
+ * CreateHub つぶやきアプリの共通データ型定義（v1.2.0）
  */
 
 export type TweetStatus = 'publish' | 'private' | 'draft';
@@ -45,6 +45,17 @@ export interface TweetItem {
   reply_count: number;
   author: TweetAuthor;
   media: TweetMediaItem[];
+  /** タイムライン表示時にぶら下がる子返信（最大2件） */
+  thread_children?: TweetItem[];
+  /** タイムラインで省略された残りの返信数 */
+  thread_remaining?: number;
+  /** 配下の全返信数 */
+  thread_total?: number;
+}
+
+export interface ReplyTreeNode {
+  tweet: TweetItem;
+  children: ReplyTreeNode[];
 }
 
 export interface TweetsListResponse {
@@ -54,10 +65,15 @@ export interface TweetsListResponse {
   page: number;
 }
 
+export interface DraftsListResponse {
+  items: TweetItem[];
+  total: number;
+}
+
 export interface TweetThreadResponse {
   tweet: TweetItem;
   ancestors: TweetItem[];
-  replies: TweetItem[];
+  reply_tree: ReplyTreeNode[];
 }
 
 export interface SiteMetaResponse {
@@ -66,8 +82,8 @@ export interface SiteMetaResponse {
   archive_url: string;
   authenticated: boolean;
   can_edit: boolean;
-  can_switch_author: boolean;
   current_user_id: number;
+  draft_count: number;
   max_upload_bytes: number;
   authors: TweetAuthor[];
 }

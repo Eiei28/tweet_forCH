@@ -2,7 +2,7 @@
  * CreateHub つぶやき PWA Service Worker
  * - アプリシェルのみ軽量キャッシュし、WordPress API は常にネットワーク優先で最新を取得
  */
-const CACHE_NAME = 'eh-tweet-app-v1';
+const CACHE_NAME = 'eh-tweet-app-v2';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -28,8 +28,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(req.url);
-  // WordPress API・メディア・別オリジンはキャッシュせずネットワーク優先
-  if (url.pathname.includes('/wp-json/') || url.pathname.includes('/wp-content/') || url.origin !== self.location.origin) {
+  // WordPress API・メディア・認証コールバック・別オリジンはキャッシュせずネットワーク優先
+  if (
+    url.pathname.includes('/wp-json/') ||
+    url.pathname.includes('/wp-content/') ||
+    url.search.includes('password=') ||
+    url.search.includes('user_login=') ||
+    url.origin !== self.location.origin
+  ) {
     return;
   }
 
