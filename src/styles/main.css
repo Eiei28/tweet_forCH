@@ -597,7 +597,7 @@ body {
 .tweet-body .md-h {
   margin: 0.55em 0 0.3em;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.38;
 }
 
 .tweet-body .md-h:first-child {
@@ -605,17 +605,42 @@ body {
 }
 
 .tweet-body .md-h1 {
-  font-size: 1.12rem;
+  font-size: 1.2rem;
   padding-bottom: 3px;
   border-bottom: 1px solid var(--border);
 }
 
 .tweet-body .md-h2 {
-  font-size: 1.03rem;
+  font-size: 1.1rem;
 }
 
 .tweet-body .md-h3 {
-  font-size: 0.96rem;
+  font-size: 1.02rem;
+}
+
+.tweet-body .md-h4 {
+  font-size: 0.95rem;
+}
+
+.tweet-body .md-h5 {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.tweet-body .md-h6 {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.tweet-body .md-u,
+.tweet-body u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tweet-body em {
+  font-style: italic;
 }
 
 .tweet-body .md-quote {
@@ -641,12 +666,30 @@ body {
   border: 1px solid var(--border);
 }
 
-.tweet-body .md-pre {
+.tweet-body .md-code-block {
   margin: 0.55em 0;
-  padding: 9px 11px;
   border-radius: 8px;
-  background: var(--surface-elevated);
   border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+
+.tweet-body .md-code-lang {
+  padding: 3px 10px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tweet-body .md-pre {
+  margin: 0;
+  padding: 9px 11px;
+  background: transparent;
+  border: none;
   overflow-x: auto;
   font-size: 0.82rem;
   line-height: 1.45;
@@ -654,6 +697,53 @@ body {
 
 .tweet-body .md-pre code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* highlight.js シンタックスハイライト配色（ライトモード） */
+.tweet-body .hljs-comment,
+.tweet-body .hljs-quote { color: #6a737d; font-style: italic; }
+.tweet-body .hljs-keyword,
+.tweet-body .hljs-selector-tag,
+.tweet-body .hljs-subst { color: #d73a49; font-weight: 600; }
+.tweet-body .hljs-name,
+.tweet-body .hljs-tag { color: #22863a; }
+.tweet-body .hljs-attr,
+.tweet-body .hljs-attribute,
+.tweet-body .hljs-variable,
+.tweet-body .hljs-template-variable { color: #6f42c1; }
+.tweet-body .hljs-string,
+.tweet-body .hljs-doctag { color: #032f62; }
+.tweet-body .hljs-number,
+.tweet-body .hljs-literal,
+.tweet-body .hljs-built_in { color: #005cc5; }
+.tweet-body .hljs-title,
+.tweet-body .hljs-section,
+.tweet-body .hljs-selector-id { color: #6f42c1; font-weight: 600; }
+.tweet-body .hljs-type,
+.tweet-body .hljs-class .hljs-title { color: #e36209; }
+
+@media (prefers-color-scheme: dark) {
+  .tweet-body .hljs-comment,
+  .tweet-body .hljs-quote { color: #8b949e; }
+  .tweet-body .hljs-keyword,
+  .tweet-body .hljs-selector-tag,
+  .tweet-body .hljs-subst { color: #ff7b72; }
+  .tweet-body .hljs-name,
+  .tweet-body .hljs-tag { color: #7ee787; }
+  .tweet-body .hljs-attr,
+  .tweet-body .hljs-attribute,
+  .tweet-body .hljs-variable,
+  .tweet-body .hljs-template-variable { color: #d2a8ff; }
+  .tweet-body .hljs-string,
+  .tweet-body .hljs-doctag { color: #a5d6ff; }
+  .tweet-body .hljs-number,
+  .tweet-body .hljs-literal,
+  .tweet-body .hljs-built_in { color: #79c0ff; }
+  .tweet-body .hljs-title,
+  .tweet-body .hljs-section,
+  .tweet-body .hljs-selector-id { color: #d2a8ff; }
+  .tweet-body .hljs-type,
+  .tweet-body .hljs-class .hljs-title { color: #ffa657; }
 }
 
 .tweet-body .md-hr {

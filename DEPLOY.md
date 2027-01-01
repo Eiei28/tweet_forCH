@@ -17,8 +17,8 @@
 ## 1. XServer 側での事前準備
 
 ### 1.1 デプロイ先ディレクトリとサブFTPアカウントの作成
-1. XServer のファイルマネージャー等で、`/home/サーバーID/eimemo.com/public_html/tweet-app` ディレクトリを作成します（URL は **`https://eimemo.com/tweet-app/`** になります）。
-2. サーバーパネルの **「FTP」＞「サブFTPアカウント設定」** から、`eimemo.com/public_html/tweet-app` を接続先ディレクトリに指定したサブFTPアカウントを作成します。
+1. XServer のファイルマネージャー等で、`/home/サーバーID/eimemo.com/public_html/my-tools/tweet-app` ディレクトリを作成します（URL は **`https://eimemo.com/my-tools/tweet-app/`** になります）。
+2. サーバーパネルの **「FTP」＞「サブFTPアカウント設定」** から、`eimemo.com/public_html/my-tools/tweet-app` を接続先ディレクトリに指定したサブFTPアカウントを作成します。
 
 ### 1.2 WordPress の `.htaccess` 確認（認証ヘッダー転送用）
 XServer 環境で Authorization ヘッダーが PHP に正しく渡るよう、`eimemo.com/public_html/.htaccess` の先頭付近（`# BEGIN WordPress` の前）に以下が記載されていることを確認してください：
@@ -39,15 +39,15 @@ RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 2. ローカルの `eh-tweet-app/` からプッシュします：
    ```bash
    cd eh-tweet-app
-   git remote add origin https://github.com/Eiei28/eh-tweet-app.git
+   git remote add origin https://github.com/Eiei28/tweet_forCH.git
    git push -u origin main
    ```
 3. GitHub リポジトリの **「Settings」＞「Secrets and variables」＞「Actions」** に以下の3つを登録します：
-   - `FTP_SERVER`：`svXXXXX.xserver.ne.jp`
+   - `FTP_SERVER`：`sv14212.xserver.jp`（※XServer の FTP ホスト名は `svXXXXX.xserver.jp` です）
    - `FTP_USERNAME`：作成したサブFTPアカウントのユーザーID
    - `FTP_PASSWORD`：作成したサブFTPアカウントのパスワード
 
-以後は `main` ブランチへプッシュするだけで、自動テスト → ビルド → `https://eimemo.com/tweet-app/` への自動デプロイが走ります。
+以後は `main` ブランチへプッシュするだけで、自動テスト → ビルド → `https://eimemo.com/my-tools/tweet-app/` への自動デプロイが走ります。
 
 ---
 

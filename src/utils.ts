@@ -1,3 +1,4 @@
+import hljs from 'highlight.js/lib/common';
 import type { TweetStatus } from './types';
 
 /**
@@ -13,7 +14,7 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * インライン Markdown（コード・リンク・自動URL・太字・斜体・取り消し線）を安全にHTML化する
+ * インライン Markdown（コード・リンク・自動URL・太字斜体・太字・下線・斜体・取り消し線）を安全にHTML化する
  */
 function formatMarkdownInline(raw: string): string {
   let text = escapeHtml(raw);
@@ -40,11 +41,12 @@ function formatMarkdownInline(raw: string): string {
     stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
   );
 
-  // 4. 装飾（太字斜体 / 太字 / 斜体 / 取り消し線）
-  text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  text = text.replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
-  text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
+  // 4. 装飾（太字斜体 *** / 太字 ** / 下線 __ / 斜体 * / 取り消し線 ~~ ※内側の余白あり記法にも対応）
+  text = text.replace(/\*\*\*([^\n]+?)\*\*\*/g, (_m, inner: string) => `<strong><em>${inner.trim()}</em></strong>`);
+  text = text.replace(/\*\*([^\n]+?)\*\*/g, (_m, inner: string) => `<strong>${inner.trim()}</strong>`);
+  text = text.replace(/__([^\n]+?)__/g, (_m, inner: string) => `<u class="md-u">${inner.trim()}</u>`);
+  text = text.replace(/(?<!\*)\*(?!\*)([^\*\n]+?)(?<!\*)\*(?!\*)/g, (_m, inner: string) => `<em>${inner.trim()}</em>`);
+  text = text.replace(/~~([^\n]+?)~~/g, (_m, inner: string) => `<del>${inner.trim()}</del>`);
 
   for (const tok of tokens) {
     text = text.split(tok.key).join(tok.html);
@@ -53,7 +55,7 @@ function formatMarkdownInline(raw: string): string {
 }
 
 /**
- * つぶやき本文を安全な Markdown 対応 HTML へ変換する
+ * つぶやき本文を安全な Markdown 対応 HTML（シンタックスハイライト付き）へ変換する
  */
 export function formatTweetContentHtml(raw: string): string {
   const trimmed = raw.trim();
@@ -63,15 +65,30 @@ export function formatTweetContentHtml(raw: string): string {
 
   let normalized = trimmed.replace(/\r\n?/g, '\n');
 
-  // 1. フェンスコードブロック ```lang ... ``` を退避
+  // 1. フェンスコードブロック ```lang ... ``` をシンタックスハイライト付きで退避
   const codeBlocks: string[] = [];
-  normalized = normalized.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang: string, body: string) => {
-    const idx = codeBlocks.length;
-    const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : '';
-    const cleaned = body.replace(/\n+$/, '');
-    codeBlocks.push(`<pre class="md-pre"><code${langAttr}>${escapeHtml(cleaned)}</code></pre>`);
-    return `\n%%EH_CODE_BLOCK_${idx}%%\n`;
-  });
+  normalized = normalized.replace(
+    /```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g,
+    (_m, rawLang: string, body: string) => {
+      const idx = codeBlocks.length;
+      const lang = rawLang.trim().toLowerCase();
+      const cleaned = body.replace(/\n+$/, '');
+      let renderedCode = escapeHtml(cleaned);
+      if (lang && hljs.getLanguage(lang)) {
+        try {
+          renderedCode = hljs.highlight(cleaned, { language: lang, ignoreIllegals: true }).value;
+        } catch {
+          renderedCode = escapeHtml(cleaned);
+        }
+      }
+      const langBadge = lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : '';
+      const codeClass = lang ? ` class="hljs language-${escapeHtml(lang)}"` : '';
+      codeBlocks.push(
+        `<div class="md-code-block">${langBadge}<pre class="md-pre"><code${codeClass}>${renderedCode}</code></pre></div>`
+      );
+      return `\n%%EH_CODE_BLOCK_${idx}%%\n`;
+    }
+  );
 
   const lines = normalized.split('\n');
   const blocks: string[] = [];
@@ -125,14 +142,14 @@ export function formatTweetContentHtml(raw: string): string {
       continue;
     }
 
-    const headMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    // 見出し（# 〜 ###### の6段階まで。7個以上は通常テキスト）
+    const headMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headMatch) {
       flushPara();
       flushQuote();
       flushList();
       const level = headMatch[1].length;
-      const tag = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5';
-      blocks.push(`<${tag} class="md-h md-h${level}">${formatMarkdownInline(headMatch[2].trim())}</${tag}>`);
+      blocks.push(`<div class="md-h md-h${level}">${formatMarkdownInline(headMatch[2].trim())}</div>`);
       continue;
     }
 
@@ -144,7 +161,10 @@ export function formatTweetContentHtml(raw: string): string {
       continue;
     }
 
-    const ulMatch = line.match(/^\s*[-*+]\s+(.+)$/);
+    // 箇条書き（- / + / * ※「* テキスト *」のように末尾が * で閉じる行は斜体として扱う）
+    const ulDash = line.match(/^\s*[-+]\s+(.+)$/);
+    const ulStar = !ulDash && !/\*\s*$/.test(line) ? line.match(/^\s*\*\s+(.+)$/) : null;
+    const ulMatch = ulDash || ulStar;
     if (ulMatch) {
       flushPara();
       flushQuote();
