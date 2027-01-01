@@ -1,0 +1,63 @@
+name: Jemi Scheduled Patrol (2-Hour)
+
+on:
+  schedule:
+    # 2時間おき（毎偶数時の15分 UTC → JST 01:15, 03:15, ..., 23:15）
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      force_original:
+        description: '確率判定をスキップしてオリジナルツイートを1件テスト生成'
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: 'ドライラン（投稿せずログ確認のみ）'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: jemi-patrol
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: Node.js環境セットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
+
+      - name: 依存パッケージのインストール
+        run: npm ci
+
+      - name: じぇみ定期巡回を実行（メンション除外・無料枠切れ時は投稿スキップ）
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JEMI_WP_USERNAME: ${{ secrets.JEMI_WP_USERNAME }}
+          JEMI_WP_PASSWORD: ${{ secrets.JEMI_WP_PASSWORD }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-helium' }}
+          FORCE_ORIGINAL: ${{ github.event.inputs.force_original || 'false' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ] || [ -z "$JEMI_WP_USERNAME" ] || [ -z "$JEMI_WP_PASSWORD" ]; then
+            echo "Secrets (GEMINI_API_KEY / JEMI_WP_USERNAME / JEMI_WP_PASSWORD) が未設定のためスキップします。"
+            exit 0
+          fi
+          EXTRA_ARGS=""
+          if [ "$FORCE_ORIGINAL" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --force-original"
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --dry-run"
+          fi
+          node scripts/jemi-bot.mjs --mode=patrol $EXTRA_ARGS
