@@ -40,3 +40,51 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           local-dir: dist/
           server-dir: /
+
+      - name: デプロイ完了を @TweetBot で自動ツイート
+        if: success() && env.TWEET_BOT_USERNAME != '' && env.TWEET_BOT_PASSWORD != ''
+        env:
+          TWEET_BOT_USERNAME: ${{ secrets.TWEET_BOT_USERNAME }}
+          TWEET_BOT_PASSWORD: ${{ secrets.TWEET_BOT_PASSWORD }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          node -e '
+            const user = (process.env.TWEET_BOT_USERNAME || "").trim();
+            const pass = (process.env.TWEET_BOT_PASSWORD || "").trim();
+            const firstLine = (process.env.COMMIT_MSG || "手動デプロイ実行").split(/\r?\n/)[0].trim();
+            const shortSha = (process.env.COMMIT_SHA || "").slice(0, 7);
+            const auth = "Basic " + Buffer.from(`${user}:${pass}`, "utf8").toString("base64");
+
+            const content = [
+              "🚀 **CreateHub つぶやきアプリ** をデプロイしました！",
+              `- 更新内容：${firstLine}${shortSha ? ` (\`${shortSha}\`)` : ""}`,
+              "- アプリURL：https://eimemo.com/my-tools/tweet-app/",
+            ].join("\n");
+
+            fetch("https://eimemo.com/wp-json/eh-tweet/v1/tweets", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": auth,
+                "X-EH-Auth": auth,
+              },
+              body: JSON.stringify({
+                content,
+                status: "publish",
+                source: "github_actions",
+              }),
+            })
+              .then(async (res) => {
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  console.error("Tweet API failed:", res.status, body);
+                  process.exit(1);
+                }
+                console.log("Auto-tweet posted:", body.id, body.permalink);
+              })
+              .catch((err) => {
+                console.error("Auto-tweet request error:", err);
+                process.exit(1);
+              });
+          '
