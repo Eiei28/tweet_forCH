@@ -50,6 +50,8 @@ export interface TweetItem {
   can_reply?: boolean;
   /** ログイン中ユーザー本人のツイートで編集可能か */
   can_edit?: boolean;
+  /** 本文に含まれるメンション先（小文字 user_login 配列） */
+  mentions?: string[];
   author: TweetAuthor;
   media: TweetMediaItem[];
   /** TL表示用：親の1つ下の返信 */

@@ -78,6 +78,32 @@ describe('utils & storage', () => {
     expect(html).toContain('language-python');
   });
 
+  it('登録ユーザーへの @メンションをリンク化し、メールやコード内は除外する', () => {
+    const authors = [
+      {
+        id: 1,
+        display_name: 'えいえい',
+        user_login: 'EIEI',
+        avatar_url: '',
+        profile_url: 'https://eimemo.com/posts/author/eiei/',
+      },
+      {
+        id: 2,
+        display_name: 'じぇみ',
+        user_login: 'Gemini',
+        avatar_url: '',
+        profile_url: 'https://eimemo.com/posts/author/gemini/',
+      },
+    ];
+    const html = formatTweetContentHtml('@gemini こんにちは！ test@Gemini.com `@Gemini` @unknown', authors);
+    expect(html).toContain(
+      '<a class="md-mention" href="https://eimemo.com/posts/author/gemini/" target="_blank" rel="noopener noreferrer" title="じぇみ (@Gemini)">@Gemini</a>'
+    );
+    expect(html).toContain('test@Gemini.com');
+    expect(html).toContain('<code class="md-code">@Gemini</code>');
+    expect(html).toContain('@unknown');
+  });
+
   it('Markdown内のXSS・javascriptリンクを無害化する', () => {
     const html = formatTweetContentHtml('<img src=x onerror=alert(1)> [click](javascript:alert(1))');
     expect(html).not.toContain('<img');

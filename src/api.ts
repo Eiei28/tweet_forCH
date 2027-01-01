@@ -75,6 +75,7 @@ export class TweetApiClient {
     status?: string;
     search?: string;
     mediaType?: string;
+    mention?: string;
     after?: string;
     before?: string;
   }): Promise<TweetsListResponse> {
@@ -93,6 +94,9 @@ export class TweetApiClient {
     }
     if (params.mediaType && params.mediaType !== 'all') {
       qs.set('media_type', params.mediaType);
+    }
+    if (params.mention && params.mention !== 'all') {
+      qs.set('mention', params.mention);
     }
     if (params.after) {
       qs.set('after', params.after);

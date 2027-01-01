@@ -32,6 +32,7 @@ interface AppState {
   filterAuthor: number;
   filterStatus: string;
   filterMedia: MediaFilterType;
+  filterMention: string;
   filterAfter: string;
   filterBefore: string;
   loading: boolean;
@@ -74,6 +75,7 @@ const state: AppState = {
   filterAuthor: 0,
   filterStatus: 'all',
   filterMedia: 'all',
+  filterMention: 'all',
   filterAfter: '',
   filterBefore: '',
   loading: true,
@@ -162,6 +164,7 @@ async function loadTimeline(page: number, append: boolean): Promise<void> {
     status: state.filterStatus,
     search: state.filterQuery,
     mediaType: state.filterMedia,
+    mention: state.filterMention,
     after: state.filterAfter,
     before: state.filterBefore,
   });
@@ -298,6 +301,11 @@ function getActiveFilterTags(): string[] {
   };
   if (mediaLabels[state.filterMedia]) {
     tags.push(`メディア: ${mediaLabels[state.filterMedia]}`);
+  }
+  if (state.filterMention && state.filterMention !== 'all') {
+    tags.push(
+      state.filterMention === 'me' ? '📩 自分宛てのメンション' : `メンション: @${state.filterMention}`
+    );
   }
   if (state.filterAfter || state.filterBefore) {
     tags.push(`時期: ${state.filterAfter || '指定なし'} 〜 ${state.filterBefore || '指定なし'}`);
@@ -451,6 +459,22 @@ function renderTimelineView(): string {
             <option value="image" ${state.filterMedia === 'image' ? 'selected' : ''}>🖼 画像</option>
             <option value="video" ${state.filterMedia === 'video' ? 'selected' : ''}>🎬 動画</option>
             <option value="audio" ${state.filterMedia === 'audio' ? 'selected' : ''}>🎵 音声</option>
+          </select>
+        </label>
+
+        <label class="search-field">
+          <span>メンション</span>
+          <select name="mention">
+            <option value="all" ${state.filterMention === 'all' ? 'selected' : ''}>すべて</option>
+            ${canEdit ? `<option value="me" ${state.filterMention === 'me' ? 'selected' : ''}>📩 自分宛てのメンション</option>` : ''}
+            ${authors
+              .map(
+                (a) =>
+                  `<option value="${escapeHtml(a.user_login)}" ${
+                    state.filterMention.toLowerCase() === a.user_login.toLowerCase() ? 'selected' : ''
+                  }>@${escapeHtml(a.user_login)}（${escapeHtml(a.display_name)}）宛て</option>`
+              )
+              .join('')}
           </select>
         </label>
 
@@ -624,7 +648,7 @@ function renderTweetCard(tweet: TweetItem, opts: CardRenderOptions): string {
       ? `<div class="reply-banner" data-open-thread="${tweet.reply_parent.id}">↩ ${escapeHtml(tweet.reply_parent.author_name)} への返信：${escapeHtml(tweet.reply_parent.excerpt)}</div>`
       : '';
 
-  const bodyHtml = formatTweetContentHtml(tweet.content);
+  const bodyHtml = formatTweetContentHtml(tweet.content, state.meta?.authors);
   const mediaHtml = renderMediaHtml(tweet.media);
 
   const classes = [
@@ -1005,6 +1029,7 @@ function bindEvents(): void {
         state.filterAuthor = 0;
         state.filterStatus = 'all';
         state.filterMedia = 'all';
+        state.filterMention = 'all';
         state.filterAfter = '';
         state.filterBefore = '';
         state.searchOpen = false;
@@ -1168,6 +1193,7 @@ function bindEvents(): void {
       state.filterAuthor = Number(fd.get('author') || 0);
       state.filterStatus = String(fd.get('status') || 'all');
       state.filterMedia = (String(fd.get('media') || 'all') as MediaFilterType) || 'all';
+      state.filterMention = String(fd.get('mention') || 'all');
       state.filterAfter = String(fd.get('after') || '');
       state.filterBefore = String(fd.get('before') || '');
       state.searchOpen = false;

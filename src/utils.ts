@@ -3,7 +3,7 @@ import dart from 'highlight.js/lib/languages/dart';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import nginx from 'highlight.js/lib/languages/nginx';
 import powershell from 'highlight.js/lib/languages/powershell';
-import type { TweetStatus } from './types';
+import type { TweetAuthor, TweetStatus } from './types';
 
 hljs.registerLanguage('dart', dart);
 hljs.registerLanguage('dockerfile', dockerfile);
@@ -54,9 +54,9 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * インライン Markdown（コード・リンク・自動URL・太字斜体・太字・下線・斜体・取り消し線）を安全にHTML化する
+ * インライン Markdown（コード・リンク・自動URL・@メンション・太字斜体・太字・下線・斜体・取り消し線）を安全にHTML化する
  */
-function formatMarkdownInline(raw: string): string {
+function formatMarkdownInline(raw: string, authorMap?: Map<string, TweetAuthor>): string {
   let text = escapeHtml(raw);
   const tokens: Array<{ key: string; html: string }> = [];
 
@@ -81,6 +81,19 @@ function formatMarkdownInline(raw: string): string {
     stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`)
   );
 
+  // 3.5. サイト内ユーザーへの @メンション（メールアドレス・コード内は除外）
+  if (authorMap && authorMap.size > 0) {
+    text = text.replace(/(?<![a-zA-Z0-9._%+-])@([a-zA-Z0-9_-]{2,60})/g, (full, handle: string) => {
+      const target = authorMap.get(handle.toLowerCase());
+      if (!target) {
+        return full;
+      }
+      return stash(
+        `<a class="md-mention" href="${escapeHtml(target.profile_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(target.display_name)} (@${escapeHtml(target.user_login)})">@${escapeHtml(target.user_login)}</a>`
+      );
+    });
+  }
+
   // 4. 装飾（太字斜体 *** / 太字 ** / 下線 __ / 斜体 * / 取り消し線 ~~ ※内側の余白あり記法にも対応）
   text = text.replace(/\*\*\*([^\n]+?)\*\*\*/g, (_m, inner: string) => `<strong><em>${inner.trim()}</em></strong>`);
   text = text.replace(/\*\*([^\n]+?)\*\*/g, (_m, inner: string) => `<strong>${inner.trim()}</strong>`);
@@ -95,13 +108,21 @@ function formatMarkdownInline(raw: string): string {
 }
 
 /**
- * つぶやき本文を安全な Markdown 対応 HTML（シンタックスハイライト付き）へ変換する
+ * つぶやき本文を安全な Markdown 対応 HTML（シンタックスハイライト・@メンション付き）へ変換する
  */
-export function formatTweetContentHtml(raw: string): string {
+export function formatTweetContentHtml(raw: string, authors?: TweetAuthor[]): string {
   const trimmed = raw.trim();
   if (!trimmed) {
     return '';
   }
+
+  const authorMap = new Map<string, TweetAuthor>();
+  if (authors) {
+    for (const a of authors) {
+      authorMap.set(a.user_login.toLowerCase(), a);
+    }
+  }
+  const inline = (line: string) => formatMarkdownInline(line, authorMap);
 
   let normalized = trimmed.replace(/\r\n?/g, '\n');
 
@@ -140,18 +161,18 @@ export function formatTweetContentHtml(raw: string): string {
 
   const flushPara = () => {
     if (paraBuf.length === 0) return;
-    blocks.push(`<p>${paraBuf.map(formatMarkdownInline).join('<br />')}</p>`);
+    blocks.push(`<p>${paraBuf.map(inline).join('<br />')}</p>`);
     paraBuf = [];
   };
   const flushQuote = () => {
     if (quoteBuf.length === 0) return;
-    blocks.push(`<blockquote class="md-quote"><p>${quoteBuf.map(formatMarkdownInline).join('<br />')}</p></blockquote>`);
+    blocks.push(`<blockquote class="md-quote"><p>${quoteBuf.map(inline).join('<br />')}</p></blockquote>`);
     quoteBuf = [];
   };
   const flushList = () => {
     if (!listType || listBuf.length === 0) return;
     const tag = listType;
-    blocks.push(`<${tag} class="md-list">${listBuf.map((i) => `<li>${formatMarkdownInline(i)}</li>`).join('')}</${tag}>`);
+    blocks.push(`<${tag} class="md-list">${listBuf.map((i) => `<li>${inline(i)}</li>`).join('')}</${tag}>`);
     listType = '';
     listBuf = [];
   };
@@ -190,7 +211,7 @@ export function formatTweetContentHtml(raw: string): string {
       flushQuote();
       flushList();
       const level = headMatch[1].length;
-      blocks.push(`<div class="md-h md-h${level}">${formatMarkdownInline(headMatch[2].trim())}</div>`);
+      blocks.push(`<div class="md-h md-h${level}">${inline(headMatch[2].trim())}</div>`);
       continue;
     }
 
