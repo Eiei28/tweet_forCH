@@ -1,5 +1,6 @@
 export const JEMI_SYSTEM_INSTRUCTION: string;
 export const CASUAL_REPLY_DECISION_SCHEMA: Record<string, unknown>;
+export const ORIGINAL_TWEET_WITH_MEMORY_SCHEMA: Record<string, unknown>;
 
 export interface TweetLike {
   id?: number;
@@ -23,6 +24,10 @@ export interface CasualReplyDecision {
   interest_score: number;
   reason: string;
   reply: string;
+  save_dev_note: boolean;
+  dev_note_tweet_id: number;
+  dev_note_title: string;
+  dev_note_body: string;
 }
 
 export interface CasualReplyGateResult {
@@ -53,6 +58,7 @@ export function shouldPostOriginalTweet(
   hoursSinceLast: number,
   jstHour: number,
   rand?: number,
+  hasTweetIdeas?: boolean,
 ): boolean;
 export function collectCasualReplyCandidates(
   rootTweets: TweetLike[],
@@ -66,6 +72,10 @@ export function collectCasualReplyCandidates(
   },
 ): TweetLike[];
 export function parseCasualReplyDecision(raw: string | null | undefined): CasualReplyDecision | null;
+export function parseOriginalWithMemoryResult(
+  raw: string | null | undefined,
+  validIdeaIds?: number[],
+): { usedIdeaId: number; tweet: string } | null;
 export function decideCasualReplyByScore(
   decision: CasualReplyDecision | null,
   validCandidateIds: number[],

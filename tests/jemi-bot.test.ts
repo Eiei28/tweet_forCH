@@ -8,6 +8,7 @@ import {
   getJstParts,
   isQuotaOrRateLimitError,
   parseCasualReplyDecision,
+  parseOriginalWithMemoryResult,
   resolveReplyStatus,
   sanitizeGeneratedTweet,
   shouldPostOriginalTweet,
@@ -46,7 +47,6 @@ describe('jemi-logic: 非公開スレッド保護・メンション判定', () =
     expect(tweetMentionsUser({ content: '@Gemini こんにちは！' }, 'Gemini')).toBe(true);
     expect(tweetMentionsUser({ content: 'ねえ @gemini これどう思う？' }, 'Gemini')).toBe(true);
     expect(tweetMentionsUser({ mentions: ['gemini'], content: '本文' }, 'Gemini')).toBe(true);
-    // メールアドレスは誤検知しない
     expect(tweetMentionsUser({ content: 'test@gemini.example.com' }, 'Gemini')).toBe(false);
     expect(
       threadMentionsUser(
@@ -57,9 +57,8 @@ describe('jemi-logic: 非公開スレッド保護・メンション判定', () =
   });
 });
 
-describe('jemi-logic: 1日1〜3件目安のオリジナル投稿制御', () => {
+describe('jemi-logic: 1日1〜3件目安のオリジナル投稿制御＆共有メモリ優先消化', () => {
   it('JSTの日付と時間帯を正しく計算する', () => {
-    // 2027-01-01T15:30:00Z は JST 2027-01-02 00:30
     const jst = getJstParts(new Date('2027-01-01T15:30:00Z'));
     expect(jst.dateStr).toBe('2027-01-02');
     expect(jst.hour).toBe(0);
@@ -70,29 +69,42 @@ describe('jemi-logic: 1日1〜3件目安のオリジナル投稿制御', () => {
     const now = new Date('2027-01-01T12:00:00+09:00');
     const tweets = [
       { author: { id: 2 }, reply_to: 0, date_iso: '2027-01-01T08:00:00+09:00' },
-      { author: { id: 2 }, reply_to: 100, date_iso: '2027-01-01T11:30:00+09:00' }, // 返信なので除外
-      { author: { id: 1 }, reply_to: 0, date_iso: '2027-01-01T11:00:00+09:00' }, // 別ユーザー
-      { author: { id: 2 }, reply_to: 0, date_iso: '2026-12-31T22:00:00+09:00' }, // 前日
+      { author: { id: 2 }, reply_to: 100, date_iso: '2027-01-01T11:30:00+09:00' },
+      { author: { id: 1 }, reply_to: 0, date_iso: '2027-01-01T11:00:00+09:00' },
+      { author: { id: 2 }, reply_to: 0, date_iso: '2026-12-31T22:00:00+09:00' },
     ];
     const stats = countTodayJemiOriginals(tweets, 2, now);
     expect(stats.todayCount).toBe(1);
     expect(stats.hoursSinceLast).toBeCloseTo(4.0, 2);
   });
 
-  it('ハード上限（3件/日）と最低間隔（3.5時間）を守る', () => {
-    expect(shouldPostOriginalTweet(3, 10, 14, 0.01)).toBe(false);
-    expect(shouldPostOriginalTweet(0, 2.0, 14, 0.01)).toBe(false);
-    expect(shouldPostOriginalTweet(0, 10, 18, 0.4)).toBe(true);
-    expect(shouldPostOriginalTweet(1, 5, 3, 0.02)).toBe(false); // 深夜で既に1件済み
+  it('ハード上限（3件/日）と最低間隔（3.5時間）を守りつつ共有メモリ有りのときは消化しやすくする', () => {
+    expect(shouldPostOriginalTweet(3, 10, 14, 0.01, true)).toBe(false);
+    expect(shouldPostOriginalTweet(0, 2.0, 14, 0.01, true)).toBe(false);
+    expect(shouldPostOriginalTweet(0, 10, 18, 0.4, false)).toBe(true);
+    expect(shouldPostOriginalTweet(1, 5, 3, 0.02, true)).toBe(false); // 深夜で既に1件済み
+    // 深夜0件時：ネタ無しは0.2で見送り、ネタ有りは0.2で採用
+    expect(shouldPostOriginalTweet(0, 10, 3, 0.2, false)).toBe(false);
+    expect(shouldPostOriginalTweet(0, 10, 3, 0.2, true)).toBe(true);
+  });
+
+  it('共有メモリ付きオリジナルツイートJSONを安全にパースし不正IDを0へ落とす', () => {
+    expect(parseOriginalWithMemoryResult('{"used_idea_id":42,"tweet":"「テスト投稿！」"}', [42, 43])).toEqual({
+      usedIdeaId: 42,
+      tweet: 'テスト投稿！',
+    });
+    expect(parseOriginalWithMemoryResult('{"used_idea_id":999,"tweet":"自由投稿"}', [42, 43])).toEqual({
+      usedIdeaId: 0,
+      tweet: '自由投稿',
+    });
   });
 });
 
-describe('jemi-logic: 話題ベースの返信候補収集と「返信したい度（1〜5）」判定', () => {
+describe('jemi-logic: 話題ベースの返信候補収集・返信したい度（1〜5）・開発メモ抽出', () => {
   const now = new Date('2027-01-01T14:00:00+09:00');
 
   it('@Gemini メンション付き・Bot・じぇみ既返信・非公開・12時間超えを除外して候補を集める', () => {
     const tweets = [
-      // メンション付き → 定期巡回では絶対スキップ
       {
         id: 1,
         status: 'publish',
@@ -101,7 +113,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
         date_iso: '2027-01-01T13:30:00+09:00',
         author: { id: 1 },
       },
-      // Bot → スキップ
       {
         id: 2,
         status: 'publish',
@@ -109,7 +120,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
         date_iso: '2027-01-01T13:20:00+09:00',
         author: { id: 3 },
       },
-      // 非公開 → スキップ
       {
         id: 3,
         status: 'private',
@@ -117,7 +127,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
         date_iso: '2027-01-01T13:15:00+09:00',
         author: { id: 1 },
       },
-      // じぇみがすでに返信済み → スキップ
       {
         id: 4,
         status: 'publish',
@@ -132,7 +141,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
           author: { id: 2 },
         },
       },
-      // 12時間超え → スキップ
       {
         id: 6,
         status: 'publish',
@@ -140,7 +148,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
         date_iso: '2027-01-01T01:00:00+09:00',
         author: { id: 1 },
       },
-      // 対象候補①（開発アイデア）
       {
         id: 7,
         status: 'publish',
@@ -148,7 +155,6 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
         date_iso: '2027-01-01T12:30:00+09:00',
         author: { id: 1 },
       },
-      // 対象候補②（日常報告：AI側でスルーされる想定だが候補収集には入る）
       {
         id: 8,
         status: 'publish',
@@ -169,8 +175,9 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
     expect(list.map((t) => t.id)).toEqual([7, 8]);
   });
 
-  it('構造化 JSON 出力をコードフェンス込みでも安全にパースする', () => {
-    const raw = '```json\n{"should_reply":true,"target_tweet_id":7,"interest_score":5,"reason":"開発アイデア","reply":"「それ楽しそうですね！」"}\n```';
+  it('構造化 JSON 出力（返信判定＋開発メモ抽出）を安全にパースする', () => {
+    const raw =
+      '```json\n{"should_reply":true,"target_tweet_id":7,"interest_score":5,"reason":"開発アイデア","reply":"「それ楽しそうですね！」","save_dev_note":true,"dev_note_tweet_id":7,"dev_note_title":"比較ツール構想","dev_note_body":"ブログに比較ツールを追加したいというアイデアあり"}\n```';
     const parsed = parseCasualReplyDecision(raw);
     expect(parsed).toEqual({
       should_reply: true,
@@ -178,44 +185,51 @@ describe('jemi-logic: 話題ベースの返信候補収集と「返信したい�
       interest_score: 5,
       reason: '開発アイデア',
       reply: 'それ楽しそうですね！',
+      save_dev_note: true,
+      dev_note_tweet_id: 7,
+      dev_note_title: '比較ツール構想',
+      dev_note_body: 'ブログに比較ツールを追加したいというアイデアあり',
     });
   });
 
   it('返信したい度（1〜5）に応じて 4〜5は確実返信・3は確率返信・1〜2はスルーする', () => {
-    // スコア5 → 乱数に関係なく必ず採用
+    const base = {
+      save_dev_note: false,
+      dev_note_tweet_id: 0,
+      dev_note_title: '',
+      dev_note_body: '',
+    };
+
     const high = decideCasualReplyByScore(
-      { should_reply: true, target_tweet_id: 7, interest_score: 5, reason: '構想', reply: '楽しそうです！' },
+      { ...base, should_reply: true, target_tweet_id: 7, interest_score: 5, reason: '構想', reply: '楽しそうです！' },
       [7, 8],
       0.99,
     );
     expect(high.accept).toBe(true);
     expect(high.targetTweetId).toBe(7);
 
-    // スコア3 → 乱数 < 0.35 なら採用、>= 0.35 なら見送り
     const midPass = decideCasualReplyByScore(
-      { should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
+      { ...base, should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
       [7, 8],
       0.2,
     );
     expect(midPass.accept).toBe(true);
     const midSkip = decideCasualReplyByScore(
-      { should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
+      { ...base, should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
       [7, 8],
       0.6,
     );
     expect(midSkip.accept).toBe(false);
 
-    // スコア2 → should_reply が true でも強制スルー
     const low = decideCasualReplyByScore(
-      { should_reply: true, target_tweet_id: 8, interest_score: 2, reason: '日常メモ', reply: 'おいしそう！' },
+      { ...base, should_reply: true, target_tweet_id: 8, interest_score: 2, reason: '日常メモ', reply: 'おいしそう！' },
       [7, 8],
       0.01,
     );
     expect(low.accept).toBe(false);
 
-    // 候補に存在しない tweet_id は安全に拒否
     const invalidId = decideCasualReplyByScore(
-      { should_reply: true, target_tweet_id: 999, interest_score: 5, reason: '幻覚ID', reply: 'テスト' },
+      { ...base, should_reply: true, target_tweet_id: 999, interest_score: 5, reason: '幻覚ID', reply: 'テスト' },
       [7, 8],
       0.01,
     );
