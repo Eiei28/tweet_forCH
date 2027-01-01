@@ -37,12 +37,15 @@ export class TweetApiClient {
     const auth = buildBasicAuthHeader(this.config.username, this.config.appPassword);
     if (auth) {
       headers['Authorization'] = auth;
+      // XSERVER 等の FastCGI/Nginx 環境で Authorization が欠落しても認証できるフォールバックヘッダー
+      headers['X-EH-Auth'] = auth;
     }
     return headers;
   }
 
   private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(this.endpoint(path), {
+      cache: 'no-store',
       ...init,
       headers: this.authHeaders((init.headers as Record<string, string>) ?? {}),
     });
@@ -58,9 +61,9 @@ export class TweetApiClient {
     return data as T;
   }
 
-  /** サイト・認証メタ情報の取得 */
+  /** サイト・認証メタ情報の取得（キャッシュ回避クエリ付き） */
   public async getMeta(): Promise<SiteMetaResponse> {
-    return this.requestJson<SiteMetaResponse>('/wp-json/eh-tweet/v1/meta');
+    return this.requestJson<SiteMetaResponse>(`/wp-json/eh-tweet/v1/meta?_=${Date.now()}`);
   }
 
   /** つぶやきタイムライン一覧・検索の取得 */

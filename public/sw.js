@@ -2,7 +2,7 @@
  * CreateHub つぶやき PWA Service Worker
  * - アプリシェルのみ軽量キャッシュし、WordPress API は常にネットワーク優先で最新を取得
  */
-const CACHE_NAME = 'eh-tweet-app-v6';
+const CACHE_NAME = 'eh-tweet-app-v7';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png'];
 
 self.addEventListener('install', (event) => {

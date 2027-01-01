@@ -98,6 +98,7 @@ export interface SiteMetaResponse {
   site_url: string;
   archive_url: string;
   authenticated: boolean;
+  auth_error?: string;
   can_edit: boolean;
   current_user_id: number;
   draft_count: number;

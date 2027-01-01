@@ -1304,8 +1304,9 @@ function bindEvents(): void {
         const meta = await api.getMeta();
         state.meta = meta;
         if (nextConfig.username && !meta.authenticated) {
-          state.settingsMessage =
-            '❌ 認証できませんでした（ユーザー名・アプリケーションパスワード・.htaccess の Authorization 設定を確認してください）';
+          state.settingsMessage = meta.auth_error
+            ? `❌ ${meta.auth_error}`
+            : '❌ 認証できませんでした（WordPress プラグインが v1.3.2 以降か、ユーザー名・アプリケーションパスワードを確認してください）';
         } else if (meta.can_edit) {
           state.settingsMessage = '✅ ログイン成功！投稿・編集・下書き管理が使えます。';
           state.notice = '';
