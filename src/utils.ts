@@ -1,5 +1,45 @@
 import hljs from 'highlight.js/lib/common';
+import dart from 'highlight.js/lib/languages/dart';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import nginx from 'highlight.js/lib/languages/nginx';
+import powershell from 'highlight.js/lib/languages/powershell';
 import type { TweetStatus } from './types';
+
+hljs.registerLanguage('dart', dart);
+hljs.registerLanguage('dockerfile', dockerfile);
+hljs.registerLanguage('nginx', nginx);
+hljs.registerLanguage('powershell', powershell);
+
+const LANG_ALIAS_MAP: Record<string, string> = {
+  'c++': 'cpp',
+  cxx: 'cpp',
+  cc: 'cpp',
+  hpp: 'cpp',
+  'c#': 'csharp',
+  cs: 'csharp',
+  html: 'xml',
+  htm: 'xml',
+  svg: 'xml',
+  js: 'javascript',
+  jsx: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  py: 'python',
+  rb: 'ruby',
+  sh: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  md: 'markdown',
+  ps1: 'powershell',
+  docker: 'dockerfile',
+  'objective-c': 'objectivec',
+  objc: 'objectivec',
+};
+
+function normalizeCodeLanguage(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  return LANG_ALIAS_MAP[lower] ?? lower;
+}
 
 /**
  * HTML特殊文字を安全にエスケープする
@@ -68,21 +108,22 @@ export function formatTweetContentHtml(raw: string): string {
   // 1. フェンスコードブロック ```lang ... ``` をシンタックスハイライト付きで退避
   const codeBlocks: string[] = [];
   normalized = normalized.replace(
-    /```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g,
+    /```([a-zA-Z0-9_+#-]*)[ \t]*\n([\s\S]*?)```/g,
     (_m, rawLang: string, body: string) => {
       const idx = codeBlocks.length;
-      const lang = rawLang.trim().toLowerCase();
+      const displayLang = rawLang.trim();
+      const hljsLang = normalizeCodeLanguage(displayLang);
       const cleaned = body.replace(/\n+$/, '');
       let renderedCode = escapeHtml(cleaned);
-      if (lang && hljs.getLanguage(lang)) {
+      if (hljsLang && hljs.getLanguage(hljsLang)) {
         try {
-          renderedCode = hljs.highlight(cleaned, { language: lang, ignoreIllegals: true }).value;
+          renderedCode = hljs.highlight(cleaned, { language: hljsLang, ignoreIllegals: true }).value;
         } catch {
           renderedCode = escapeHtml(cleaned);
         }
       }
-      const langBadge = lang ? `<div class="md-code-lang">${escapeHtml(lang)}</div>` : '';
-      const codeClass = lang ? ` class="hljs language-${escapeHtml(lang)}"` : '';
+      const langBadge = displayLang ? `<div class="md-code-lang">${escapeHtml(displayLang)}</div>` : '';
+      const codeClass = hljsLang ? ` class="hljs language-${escapeHtml(hljsLang)}"` : '';
       codeBlocks.push(
         `<div class="md-code-block">${langBadge}<pre class="md-pre"><code${codeClass}>${renderedCode}</code></pre></div>`
       );

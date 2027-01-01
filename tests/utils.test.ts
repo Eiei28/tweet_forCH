@@ -55,6 +55,29 @@ describe('utils & storage', () => {
     expect(html).toContain('hljs-name');
   });
 
+  it('C++・C#・HTML・Python のコードブロックを文字化けせずハイライトする', () => {
+    const md = [
+      '```c++',
+      'std::cout << "Hello World!" << std::endl;',
+      '```',
+      '```c#',
+      'Console.WriteLine("Hi");',
+      '```',
+      '```Python',
+      'print("Hello World!")',
+      '```',
+    ].join('\n');
+    const html = formatTweetContentHtml(md);
+    expect(html).toContain('<div class="md-code-lang">c++</div>');
+    expect(html).toContain('language-cpp');
+    expect(html).toContain('<span class="hljs-string">&quot;Hello World!&quot;</span>');
+    expect(html).not.toContain('&amp;lt;');
+    expect(html).toContain('<div class="md-code-lang">c#</div>');
+    expect(html).toContain('language-csharp');
+    expect(html).toContain('<div class="md-code-lang">Python</div>');
+    expect(html).toContain('language-python');
+  });
+
   it('Markdown内のXSS・javascriptリンクを無害化する', () => {
     const html = formatTweetContentHtml('<img src=x onerror=alert(1)> [click](javascript:alert(1))');
     expect(html).not.toContain('<img');
