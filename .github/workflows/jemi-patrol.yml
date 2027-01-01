@@ -2,8 +2,8 @@ name: Jemi Scheduled Patrol (2-Hour)
 
 on:
   schedule:
-    # 2時間おき（毎偶数時の15分 UTC → JST 01:15, 03:15, ..., 23:15）
-    - cron: '15 */2 * * *'
+    # 2時間おき（GitHub Actions の混雑するキリのいい分を避け、毎偶数時の37分 UTC → JST 01:37, 03:37, ..., 23:37）
+    - cron: '37 */2 * * *'
   workflow_dispatch:
     inputs:
       force_original:
