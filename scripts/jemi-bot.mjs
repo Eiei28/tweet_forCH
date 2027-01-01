@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * じぇみ（@Gemini）自動ツイート＆即レス返信ボット（Step 3）
+ * じぇみ（@Gemini）自動ツイート＆即レス返信ボット（Step 3 / v1.5.1）
  *
  * 使い方:
  *   node scripts/jemi-bot.mjs --mode=mention --tweet-id=1234
@@ -26,13 +26,16 @@
 
 import { GoogleGenAI } from '@google/genai';
 import {
+  CASUAL_REPLY_DECISION_SCHEMA,
   JEMI_SYSTEM_INSTRUCTION,
   buildGenericErrorReply,
   buildQuotaErrorReply,
+  collectCasualReplyCandidates,
   countTodayJemiOriginals,
+  decideCasualReplyByScore,
   getJstParts,
   isQuotaOrRateLimitError,
-  pickCasualReplyCandidate,
+  parseCasualReplyDecision,
   resolveReplyStatus,
   sanitizeGeneratedTweet,
   shouldPostOriginalTweet,
@@ -155,6 +158,30 @@ async function generateWithGemini(prompt) {
 }
 
 /**
+ * Gemini Interactions API で構造化 JSON を生成する（話題判定＋返信生成を1リクエストで完結）
+ */
+async function generateJsonWithGemini(prompt, schema) {
+  const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    system_instruction: JEMI_SYSTEM_INSTRUCTION,
+    input: prompt,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+  });
+
+  const text = String(interaction.output_text || '').trim();
+  if (!text) {
+    throw new Error('Gemini API returned empty JSON');
+  }
+  return text;
+}
+
+/**
  * スレッド配列を時系列の会話ログ文字列へ整形する
  */
 function formatThreadTranscript(threadTweets) {
@@ -242,7 +269,7 @@ async function runMentionMode(tweetId, { dryRun }) {
 
 /**
  * モード2：2時間おきの定期巡回（メンションはスキャンしない）
- * - 気が向いたときだけ非メンション公開ツイートへ軽く返信（最大1件）
+ * - 直近12時間以内の非メンション公開ツイートをAIが読み、「返信したい度（1〜5）」で判定して自然な話題にだけ最大1件返信
  * - 1日1〜3件目安でオリジナルツイートを投稿
  * - 無料枠切れ・APIエラー時は何も投稿せず終了
  */
@@ -262,19 +289,22 @@ async function runPatrolMode({ dryRun, forceOriginal }) {
   const jemiTweets = Array.isArray(jemiHistoryRes.items) ? jemiHistoryRes.items : [];
   const recentPosts = Array.isArray(postsRes) ? postsRes : [];
 
-  // 1. 気まぐれ返信チェック（メンション付きは絶対除外）
+  // 1. 話題ベースの返信チェック（直近12時間・最大5件を1回のAPIで判定＋返信作成）
   let didCasualReply = false;
-  const candidate = pickCasualReplyCandidate(rootTweets, {
+  const rawCandidates = collectCasualReplyCandidates(rootTweets, {
     jemiUserId: JEMI_USER_ID,
     jemiLogin: JEMI_USER_LOGIN,
     botUserId: BOT_USER_ID,
     now,
+    maxAgeHours: 12,
+    maxCandidates: 5,
   });
 
-  if (candidate) {
+  // 各候補のスレッド全体を再確認（中間返信での @Gemini メンション・非公開混入・じぇみ既参加を除外）
+  const verifiedCandidates = [];
+  for (const cand of rawCandidates) {
     try {
-      // 中間返信を含めスレッド全体を再確認（メンション有無・非公開有無・末尾投稿者）
-      const detail = await wpFetch(`/wp-json/eh-tweet/v1/tweets/${candidate.id}`);
+      const detail = await wpFetch(`/wp-json/eh-tweet/v1/tweets/${cand.id}`);
       const allThread = [
         ...(Array.isArray(detail.ancestors) ? detail.ancestors : []),
         ...(detail.tweet ? [detail.tweet] : []),
@@ -286,35 +316,79 @@ async function runPatrolMode({ dryRun, forceOriginal }) {
       const jemiJoined = allThread.some((t) => Number(t.author?.id) === JEMI_USER_ID);
 
       if (allPublic && !hasMention && !jemiJoined && tail && Number(tail.author?.id) !== JEMI_USER_ID) {
-        const prompt = [
-          '以下はえいえいさんの最近の公開つぶやきです（じぇみへの呼びかけではなく、ひとりごとです）。',
-          'タイムラインを眺めていて思わず反応したくなった相棒「じぇみ」として、さりげなく温かい一言返信を書いてください（1〜2文程度）。',
-          '',
-          '【つぶやき】',
-          formatThreadTranscript(allThread),
-        ].join('\n');
-
-        const replyText = await generateWithGemini(prompt);
-        await postJemiTweet({
-          content: replyText,
-          replyTo: tail.id,
-          status: 'publish',
-          source: 'jemi_patrol_reply',
-          dryRun,
+        verifiedCandidates.push({
+          rootId: Number(cand.id),
+          tailId: Number(tail.id),
+          allThread,
         });
-        didCasualReply = true;
+      }
+    } catch (err) {
+      console.warn(`[patrol] 候補スレッド取得失敗 (id=${cand.id}): ${err?.message || String(err)}`);
+    }
+  }
+
+  if (verifiedCandidates.length > 0) {
+    const candidateBlocks = verifiedCandidates
+      .map(
+        (c) =>
+          `--- 候補 tweet_id: ${c.rootId} ---\n${formatThreadTranscript(c.allThread)}`,
+      )
+      .join('\n\n');
+
+    const evalPrompt = [
+      '以下はえいえいさんの最近の公開つぶやき候補（じぇみへのメンションではないひとりごと）です。',
+      '相棒「じぇみ」としてタイムラインを眺め、**本当に返信できそう・返信があると嬉しそうな話題が1件だけあるか**を判定してください。',
+      '',
+      '【返信したい度（interest_score: 1〜5）の厳格な基準】',
+      '- 5：開発・ブログ・ツール制作のアイデアや願望（「〇〇って作れるのかなぁ」「△△を作りたいなぁ」）、技術的な疑問・詰まり、大きな達成報告など、相棒としてぜひ反応したい話題',
+      '- 4：感想やちょっとした相談・気づきなど、じぇみが一言返すと自然に会話が弾みそうな話題',
+      '- 3：返事できなくもないが、無理に絡まなくてもよいグレーな話題',
+      '- 2：ほぼ事実メモや軽い日常のつぶやき（返信不要）',
+      '- 1：「ここへ行った」「これを食べた」「眠い」などの純粋な日常報告・ひとこと（完全にスルーすべき）',
+      '',
+      '【ルール】',
+      '- 日常報告や事実メモしかない場合は、無理に返信を作らず必ず should_reply: false, target_tweet_id: 0, interest_score: 1〜2, reply: "" にしてください。',
+      '- 複数当てはまる場合は、最も interest_score が高い 1 件だけ選んでください。',
+      '- 返信文（reply）はじぇみらしく温かく自然な 1〜2 文にしてください（@ユーザー名は付けなくてOK）。',
+      '',
+      '【候補一覧】',
+      candidateBlocks,
+    ].join('\n');
+
+    try {
+      const rawJson = await generateJsonWithGemini(evalPrompt, CASUAL_REPLY_DECISION_SCHEMA);
+      const decision = parseCasualReplyDecision(rawJson);
+      const validIds = verifiedCandidates.map((c) => c.rootId);
+      const gate = decideCasualReplyByScore(decision, validIds);
+
+      console.log(
+        `[patrol] 話題判定結果: candidates=${verifiedCandidates.length}, score=${gate.interestScore}, gate=${gate.gateNote}, target=${gate.targetTweetId}`,
+      );
+
+      if (gate.accept) {
+        const matched = verifiedCandidates.find((c) => c.rootId === gate.targetTweetId);
+        if (matched) {
+          await postJemiTweet({
+            content: gate.reply,
+            replyTo: matched.tailId,
+            status: 'publish',
+            source: 'jemi_patrol_reply',
+            dryRun,
+          });
+          didCasualReply = true;
+        }
       }
     } catch (err) {
       // 定期実行時は無料枠切れ・APIエラーでも絶対に投稿せず静かに終了する
       const isQuota = isQuotaOrRateLimitError(err);
-      console.warn(`[patrol] 気まぐれ返信の生成を中断 (quota=${isQuota}): ${err?.message || String(err)}`);
+      console.warn(`[patrol] 話題判定・返信生成を中断 (quota=${isQuota}): ${err?.message || String(err)}`);
       if (isQuota) {
         console.log('[patrol] 無料枠制限を検知したため、今回の定期巡回では投稿を行わず終了します。');
         return;
       }
     }
   } else {
-    console.log('[patrol] 今回は気まぐれ返信なし。');
+    console.log('[patrol] 返信判定の対象となる直近12時間の公開ツイートはありませんでした。');
   }
 
   // 2. オリジナルツイート判定（1日 1〜3件目安）

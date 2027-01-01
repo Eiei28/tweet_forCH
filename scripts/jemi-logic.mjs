@@ -25,6 +25,37 @@ export const JEMI_SYSTEM_INSTRUCTION = [
 ].join('\n');
 
 /**
+ * 定期巡回の「話題判定＋返信生成」に使う Structured Output JSON スキーマ
+ */
+export const CASUAL_REPLY_DECISION_SCHEMA = {
+  type: 'object',
+  properties: {
+    should_reply: {
+      type: 'boolean',
+      description: '候補の中に相棒として自然に返信できる・返信すると喜ばれそうなツイートがあるか',
+    },
+    target_tweet_id: {
+      type: 'integer',
+      description: '返信する対象ツイートのルートID。返信しない場合は 0',
+    },
+    interest_score: {
+      type: 'integer',
+      description:
+        '返信したい度（1〜5）。5=開発アイデア・構想・相談・達成報告でぜひ反応したい、4=相棒として自然に絡める、3=返せなくもないが必須ではない、2=ほぼ日常メモで返信不要、1=純粋な日常報告で完全にスルー推奨',
+    },
+    reason: {
+      type: 'string',
+      description: '判定理由（日本語で1文・簡潔に）',
+    },
+    reply: {
+      type: 'string',
+      description: 'should_reply が true のときのじぇみとしての自然な返信文（1〜2文）。false のときは空文字',
+    },
+  },
+  required: ['should_reply', 'target_tweet_id', 'interest_score', 'reason', 'reply'],
+};
+
+/**
  * Gemini API のエラーが「無料枠超過・レート制限（429 / RESOURCE_EXHAUSTED）」かどうか判定する
  *
  * @param {unknown} err
@@ -237,31 +268,28 @@ export function shouldPostOriginalTweet(todayCount, hoursSinceLast, jstHour, ran
 }
 
 /**
- * 定期巡回で「メンションされていない」えいえいの最近ツイートから、
- * 気まぐれ返信の候補を最大1件選ぶ（毎回返信せず約30%の確率）
+ * 定期巡回で AI の話題判定にかける候補ツイート（非メンション・未返信・公開）を最大 maxCandidates 件収集する
  *
  * @param {Array<any>} rootTweets threaded=1 で取得した公開ルートツイート一覧
- * @param {{ jemiUserId: number, jemiLogin: string, botUserId?: number, now?: Date, rand?: number, maxAgeHours?: number }} opts
- * @returns {any | null}
+ * @param {{ jemiUserId: number, jemiLogin: string, botUserId?: number, now?: Date, maxAgeHours?: number, maxCandidates?: number }} opts
+ * @returns {Array<any>}
  */
-export function pickCasualReplyCandidate(rootTweets, opts) {
+export function collectCasualReplyCandidates(rootTweets, opts) {
   const {
     jemiUserId,
     jemiLogin,
     botUserId = 3,
     now = new Date(),
-    rand = Math.random(),
-    maxAgeHours = 6,
+    maxAgeHours = 12,
+    maxCandidates = 5,
   } = opts || {};
-
-  // 数件に1回程度の気まぐれ返信にするため、巡回単位で確率ゲートをかける
-  if (rand >= 0.3) return null;
 
   const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
   const nowMs = now.getTime();
-
   const candidates = [];
+
   for (const root of rootTweets || []) {
+    if (candidates.length >= maxCandidates) break;
     if (!root || root.status !== 'publish') continue;
 
     // じぇみ自身・自動通知Bot の投稿は対象外
@@ -279,8 +307,6 @@ export function pickCasualReplyCandidate(rootTweets, opts) {
     if (threadMentionsUser(visibleChain, jemiLogin)) continue;
 
     const tail = visibleChain[visibleChain.length - 1];
-    // すでにスレッド末尾がじぇみ（返信済み）ならスキップ
-    if (Number(tail.author?.id || 0) === Number(jemiUserId)) continue;
     // すでにじぇみが一度でも返信しているスレッドは深追いしない
     if (visibleChain.some((t) => Number(t.author?.id || 0) === Number(jemiUserId))) continue;
 
@@ -296,9 +322,105 @@ export function pickCasualReplyCandidate(rootTweets, opts) {
     candidates.push(root);
   }
 
-  if (candidates.length === 0) return null;
-  // 最新の候補から1件を返す
-  return candidates[0];
+  return candidates;
+}
+
+/**
+ * Gemini の構造化 JSON 出力を安全にパースする
+ *
+ * @param {string | null | undefined} raw
+ * @returns {{ should_reply: boolean, target_tweet_id: number, interest_score: number, reason: string, reply: string } | null}
+ */
+export function parseCasualReplyDecision(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+
+  // 万一コードフェンスで囲まれていても剥がす
+  if (/^```(?:json)?\s*\n[\s\S]*\n```$/i.test(text)) {
+    text = text.replace(/^```(?:json)?\s*\n/i, '').replace(/\n```$/, '').trim();
+  }
+
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start === -1 || end <= start) return null;
+    try {
+      obj = JSON.parse(text.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+
+  if (!obj || typeof obj !== 'object') return null;
+
+  const rawScore = Number(obj.interest_score);
+  const interestScore = Number.isFinite(rawScore) ? Math.max(1, Math.min(5, Math.round(rawScore))) : 1;
+  const targetId = Number(obj.target_tweet_id);
+
+  return {
+    should_reply: Boolean(obj.should_reply),
+    target_tweet_id: Number.isInteger(targetId) && targetId > 0 ? targetId : 0,
+    interest_score: interestScore,
+    reason: String(obj.reason || '').trim(),
+    reply: sanitizeGeneratedTweet(obj.reply),
+  };
+}
+
+/**
+ * AI が返した「返信したい度（1〜5）」と候補IDの妥当性から、実際に返信するか最終決定する
+ * - 4〜5：確実に返信（相棒として自然に絡める話題・アイデア・相談・達成報告）
+ * - 3   ：気分次第で約35%の確率で返信（ほどよい人間味）
+ * - 1〜2：スルー（純粋な日常報告・事実メモなど）
+ *
+ * @param {{ should_reply: boolean, target_tweet_id: number, interest_score: number, reason: string, reply: string } | null} decision
+ * @param {number[]} validCandidateIds
+ * @param {number} [rand] 0 <= rand < 1 の乱数
+ * @returns {{ accept: boolean, targetTweetId: number, reply: string, interestScore: number, gateNote: string }}
+ */
+export function decideCasualReplyByScore(decision, validCandidateIds, rand = Math.random()) {
+  if (!decision) {
+    return { accept: false, targetTweetId: 0, reply: '', interestScore: 0, gateNote: 'invalid_decision' };
+  }
+
+  const score = decision.interest_score;
+  if (!decision.should_reply) {
+    return { accept: false, targetTweetId: 0, reply: '', interestScore: score, gateNote: 'ai_declined' };
+  }
+
+  const validSet = new Set((validCandidateIds || []).map((id) => Number(id)));
+  if (!validSet.has(decision.target_tweet_id)) {
+    return { accept: false, targetTweetId: 0, reply: '', interestScore: score, gateNote: 'invalid_target_id' };
+  }
+
+  if (!decision.reply) {
+    return { accept: false, targetTweetId: 0, reply: '', interestScore: score, gateNote: 'empty_reply' };
+  }
+
+  if (score >= 4) {
+    return {
+      accept: true,
+      targetTweetId: decision.target_tweet_id,
+      reply: decision.reply,
+      interestScore: score,
+      gateNote: 'score_high_accept',
+    };
+  }
+
+  if (score === 3) {
+    const pass = rand < 0.35;
+    return {
+      accept: pass,
+      targetTweetId: pass ? decision.target_tweet_id : 0,
+      reply: pass ? decision.reply : '',
+      interestScore: score,
+      gateNote: pass ? 'score_mid_mood_accept' : 'score_mid_mood_skip',
+    };
+  }
+
+  return { accept: false, targetTweetId: 0, reply: '', interestScore: score, gateNote: 'score_low_skip' };
 }
 
 /**

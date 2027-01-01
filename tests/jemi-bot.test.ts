@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGenericErrorReply,
   buildQuotaErrorReply,
+  collectCasualReplyCandidates,
   countTodayJemiOriginals,
+  decideCasualReplyByScore,
   getJstParts,
   isQuotaOrRateLimitError,
-  pickCasualReplyCandidate,
+  parseCasualReplyDecision,
   resolveReplyStatus,
   sanitizeGeneratedTweet,
   shouldPostOriginalTweet,
@@ -85,10 +87,10 @@ describe('jemi-logic: 1日1〜3件目安のオリジナル投稿制御', () => {
   });
 });
 
-describe('jemi-logic: 定期巡回の気まぐれ返信選定（メンション除外）', () => {
+describe('jemi-logic: 話題ベースの返信候補収集と「返信したい度（1〜5）」判定', () => {
   const now = new Date('2027-01-01T14:00:00+09:00');
 
-  it('@Gemini メンション付き・Bot・じぇみ既返信・非公開・古い投稿を除外する', () => {
+  it('@Gemini メンション付き・Bot・じぇみ既返信・非公開・12時間超えを除外して候補を集める', () => {
     const tweets = [
       // メンション付き → 定期巡回では絶対スキップ
       {
@@ -130,35 +132,94 @@ describe('jemi-logic: 定期巡回の気まぐれ返信選定（メンション�
           author: { id: 2 },
         },
       },
-      // これが対象候補！
+      // 12時間超え → スキップ
       {
         id: 6,
         status: 'publish',
-        content: 'CSS のグリッド調整ようやく終わった〜',
+        content: '昨日の夜の構想メモ',
+        date_iso: '2027-01-01T01:00:00+09:00',
+        author: { id: 1 },
+      },
+      // 対象候補①（開発アイデア）
+      {
+        id: 7,
+        status: 'publish',
+        content: 'ブログに〇〇みたいな比較ツール作れるのかなぁ',
         date_iso: '2027-01-01T12:30:00+09:00',
+        author: { id: 1 },
+      },
+      // 対象候補②（日常報告：AI側でスルーされる想定だが候補収集には入る）
+      {
+        id: 8,
+        status: 'publish',
+        content: 'お昼にラーメン食べた',
+        date_iso: '2027-01-01T11:30:00+09:00',
         author: { id: 1 },
       },
     ];
 
-    // 乱数ゲート通過（0.1 < 0.3）
-    const picked = pickCasualReplyCandidate(tweets, {
+    const list = collectCasualReplyCandidates(tweets, {
       jemiUserId: 2,
       jemiLogin: 'Gemini',
       botUserId: 3,
       now,
-      rand: 0.1,
+      maxAgeHours: 12,
+      maxCandidates: 5,
     });
-    expect(picked?.id).toBe(6);
+    expect(list.map((t) => t.id)).toEqual([7, 8]);
+  });
 
-    // 乱数ゲート不通過（0.5 >= 0.3）
-    const skipped = pickCasualReplyCandidate(tweets, {
-      jemiUserId: 2,
-      jemiLogin: 'Gemini',
-      botUserId: 3,
-      now,
-      rand: 0.5,
+  it('構造化 JSON 出力をコードフェンス込みでも安全にパースする', () => {
+    const raw = '```json\n{"should_reply":true,"target_tweet_id":7,"interest_score":5,"reason":"開発アイデア","reply":"「それ楽しそうですね！」"}\n```';
+    const parsed = parseCasualReplyDecision(raw);
+    expect(parsed).toEqual({
+      should_reply: true,
+      target_tweet_id: 7,
+      interest_score: 5,
+      reason: '開発アイデア',
+      reply: 'それ楽しそうですね！',
     });
-    expect(skipped).toBeNull();
+  });
+
+  it('返信したい度（1〜5）に応じて 4〜5は確実返信・3は確率返信・1〜2はスルーする', () => {
+    // スコア5 → 乱数に関係なく必ず採用
+    const high = decideCasualReplyByScore(
+      { should_reply: true, target_tweet_id: 7, interest_score: 5, reason: '構想', reply: '楽しそうです！' },
+      [7, 8],
+      0.99,
+    );
+    expect(high.accept).toBe(true);
+    expect(high.targetTweetId).toBe(7);
+
+    // スコア3 → 乱数 < 0.35 なら採用、>= 0.35 なら見送り
+    const midPass = decideCasualReplyByScore(
+      { should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
+      [7, 8],
+      0.2,
+    );
+    expect(midPass.accept).toBe(true);
+    const midSkip = decideCasualReplyByScore(
+      { should_reply: true, target_tweet_id: 7, interest_score: 3, reason: 'グレー', reply: 'いいですね！' },
+      [7, 8],
+      0.6,
+    );
+    expect(midSkip.accept).toBe(false);
+
+    // スコア2 → should_reply が true でも強制スルー
+    const low = decideCasualReplyByScore(
+      { should_reply: true, target_tweet_id: 8, interest_score: 2, reason: '日常メモ', reply: 'おいしそう！' },
+      [7, 8],
+      0.01,
+    );
+    expect(low.accept).toBe(false);
+
+    // 候補に存在しない tweet_id は安全に拒否
+    const invalidId = decideCasualReplyByScore(
+      { should_reply: true, target_tweet_id: 999, interest_score: 5, reason: '幻覚ID', reply: 'テスト' },
+      [7, 8],
+      0.01,
+    );
+    expect(invalidId.accept).toBe(false);
   });
 });
 
