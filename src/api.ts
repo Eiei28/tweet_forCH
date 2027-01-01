@@ -45,6 +45,7 @@ export class TweetApiClient {
 
   private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(this.endpoint(path), {
+      credentials: 'omit',
       cache: 'no-store',
       ...init,
       headers: this.authHeaders((init.headers as Record<string, string>) ?? {}),
@@ -156,6 +157,8 @@ export class TweetApiClient {
 
     const res = await fetch(this.endpoint('/wp-json/wp/v2/media'), {
       method: 'POST',
+      credentials: 'omit',
+      cache: 'no-store',
       headers: this.authHeaders(),
       body: formData,
     });
